@@ -1,0 +1,29 @@
+# Build output, installers and local backups
+/target/
+/dist/
+/backup/
+*.exe
+*.pdb
+
+# Local crash reports, telemetry and preferences
+/przyklad-raportow/
+/Reports/
+/raporty/
+*.html
+*.log
+*.dmp
+*.tmp
+config.json
+heartbeat.json
+incidents.json
+zgloszone.json
+
+# Local credentials and desktop metadata
+.env
+.env.*
+*.pfx
+*.p12
+*.key
+*.pem
+Thumbs.db
+Desktop.ini

@@ -1,0 +1,82 @@
+# PC Protector
+
+PC Protector is a native Rust desktop app for 64-bit Windows. It monitors system performance, saves readings for crash analysis and includes memory and temporary file tools. It has no antivirus or malware scanning features.
+
+![PC Protector dashboard with sample readings](previews/overview.png)
+
+[Profiles](previews/profiles.png) · [Cleanup](previews/cleanup.png) · [General settings](previews/settings.png) · [Monitoring](previews/monitoring.png) · [Alerts](previews/alerts.png)
+
+## Install and update
+
+For a source checkout, [build the installer](#build-and-test) first.
+
+1. If an earlier copy is running, quit it from the system tray.
+2. Run `dist\PC-Protector-Setup.exe`. Select **Start PC Protector in the system tray when I sign in** to enable background monitoring. The desktop shortcut is optional.
+3. Open **PC Protector** from Start. Double-clicking its tray icon brings the dashboard back.
+
+Setup installs the app under `%LOCALAPPDATA%\Programs\PC Protector` for the current Windows account. It copies previous settings, session data, known event IDs and archived HTML reports when the destination files are missing. Earlier reports retain their original wording. Setup replaces the previous standard startup entry and leaves the original data folder intact.
+
+Closing the dashboard keeps the monitor running. Choose **Quit PC Protector** from Settings or the tray to stop it. To remove the installed app, use **Settings → Apps → Installed apps** in Windows. Uninstalling keeps your local settings and reports.
+
+You can also launch `dist\PC-Protector.exe` directly. Opening this file does not register it for startup. Enabling startup manually creates a stable copy in the installation directory if needed.
+
+## Dashboard
+
+- **Overview** shows memory, processor activity, GPU temperature and a recent warning or crash. The tray icon reflects monitoring status.
+- **Profiles** offers Gaming, Balanced, Quiet and Crash Watch. The first three also request a Windows power plan. Crash Watch leaves that plan unchanged. A manual change to a profile setting marks the profile as Custom.
+- **Cleanup** previews temporary files and supported Chrome, Edge, Brave and Firefox cache files older than two days. File removal requires confirmation. The scan limits each batch to 10,000 candidates and skips files that changed or are locked.
+- **System specs** lists processor, RAM, display adapters, Windows, motherboard and system drive details.
+- **Diagnostics** opens the latest diagnosis, a 30-day history, local HTML reports and the reports folder. Findings are possible explanations for Windows events. A missing stop code alone cannot establish the cause.
+
+### Preferences
+
+| Section | Options |
+| --- | --- |
+| General | Windows startup, automatic RAM optimization, opening new crash details, interface animations |
+| Monitoring | Sampling interval, in-memory history, hardware event checks, optimization threshold |
+| Alerts | Memory usage, GPU temperature, ACPI temperature, battery level |
+
+Settings save immediately. Windows animation preferences take priority. The dashboard stops animation timers when hidden or minimized.
+
+### Memory tools
+
+**Optimize RAM** targets large, lightly used background processes. Automatic optimization requires three consecutive readings at or above the selected threshold and waits at least ten minutes between attempts. **Clean RAM** trims a wider set of eligible working sets. **Deep clean** also requests administrator access to clear standby memory. Windows may reuse the memory soon after cleanup. Frequent trimming can make applications slower when they need to reload data.
+
+### Reports and local data
+
+PC Protector stores files in `%LOCALAPPDATA%\PCProtector`.
+
+| Path | Contents |
+| --- | --- |
+| `config.json` | Profile, thresholds and preferences |
+| `heartbeat.json` | Up to 300 recent readings with detailed process lists for the latest 12 |
+| `incidents.json` | Acknowledged Windows event IDs and the latest diagnosis |
+| `Reports\` | HTML reports with system and process details |
+| `pc-protector.log` | Local activity and errors |
+
+The first run establishes a baseline from the Windows System event log. After a later unexpected shutdown, PC Protector checks for new events at startup. When enabled in General, it opens new crash details in the dashboard. Reports only include readings that can be associated with that session. An abrupt shutdown can lose the final sampling interval.
+
+GPU telemetry uses NVIDIA's `nvidia-smi` utility when available. Other adapters can still appear in System specs. ACPI readings depend on the hardware and may differ from the CPU package temperature. Review reports for personal information before sharing them.
+
+## Command line
+
+```powershell
+.\dist\PC-Protector.exe --help
+.\dist\PC-Protector.exe --status --no-open
+.\dist\PC-Protector.exe --history --no-open
+.\dist\PC-Protector.exe --test-crash --no-open
+```
+
+The test command analyzes the latest logged incident without triggering a crash. Other options include `--enable-startup`, `--disable-startup`, `--autostart`, `--optimize-ram`, `--clean-ram`, `--deep-clean` and `--profile` with `gaming`, `balanced`, `quiet` or `crash-watch`. Quit the running monitor before changing profiles from the command line.
+
+## Build and test
+
+Use a Windows x64 Rust toolchain and Inno Setup 6. The build script accepts `-Iscc PATH` for a custom compiler location, `-AppOnly` to skip packaging or `-Offline` for cached Cargo dependencies.
+
+```powershell
+$env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'pc-protector-build'
+cargo test --release --locked
+.\build.ps1
+```
+
+Use `cargo test --release --locked -- --include-ignored` to render dashboard previews with sample readings in `target`. The two distributable EXEs in `dist` are unsigned unless you sign them separately.
