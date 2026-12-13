@@ -80,3 +80,11 @@ cargo test --release --locked
 ```
 
 Use `cargo test --release --locked -- --include-ignored` to render dashboard previews with sample readings in `target`. The two distributable EXEs in `dist` are unsigned unless you sign them separately.
+
+## Contributing
+
+Bug reports and pull requests are welcome. Include the Windows version, steps to reproduce the issue and the expected behavior. Remove personal data, local paths and process names from screenshots or diagnostic reports before posting them publicly.
+
+## License
+
+PC Protector is open source under the [MIT License](LICENSE). Third-party dependencies retain their respective licenses.

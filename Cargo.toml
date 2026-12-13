@@ -2,6 +2,8 @@
 name = "pc-protector"
 version = "0.3.0"
 edition = "2021"
+license = "MIT"
+repository = "https://github.com/Krixishere/PC-Protector"
 description = "PC Protector - native Windows system monitor, crash reports and memory tools"
 default-run = "pc-protector"
 
