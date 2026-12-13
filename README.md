@@ -1,5 +1,7 @@
 # PC Protector
 
+[**Download for Windows x64**](https://github.com/Krixishere/PC-Protector/releases/latest/download/PC-Protector-Setup.exe) · [Standalone EXE](https://github.com/Krixishere/PC-Protector/releases/latest/download/PC-Protector.exe) · [**Releases**](https://github.com/Krixishere/PC-Protector/releases)
+
 PC Protector is a native Rust desktop app for 64-bit Windows. It monitors system performance, saves readings for crash analysis and includes memory and temporary file tools. It has no antivirus or malware scanning features.
 
 ![PC Protector dashboard with sample readings](previews/overview.png)
@@ -8,17 +10,17 @@ PC Protector is a native Rust desktop app for 64-bit Windows. It monitors system
 
 ## Install and update
 
-For a source checkout, [build the installer](#build-and-test) first.
+Download the installer or standalone app from the [latest release](https://github.com/Krixishere/PC-Protector/releases/latest). Both executables are unsigned. The release includes SHA-256 checksums and license notices.
 
 1. If an earlier copy is running, quit it from the system tray.
-2. Run `dist\PC-Protector-Setup.exe`. Select **Start PC Protector in the system tray when I sign in** to enable background monitoring. The desktop shortcut is optional.
+2. Run `PC-Protector-Setup.exe`. Select **Start PC Protector in the system tray when I sign in** to enable background monitoring. The desktop shortcut is optional.
 3. Open **PC Protector** from Start. Double-clicking its tray icon brings the dashboard back.
 
 Setup installs the app under `%LOCALAPPDATA%\Programs\PC Protector` for the current Windows account. It copies previous settings, session data, known event IDs and archived HTML reports when the destination files are missing. Earlier reports retain their original wording. Setup replaces the previous standard startup entry and leaves the original data folder intact.
 
 Closing the dashboard keeps the monitor running. Choose **Quit PC Protector** from Settings or the tray to stop it. To remove the installed app, use **Settings → Apps → Installed apps** in Windows. Uninstalling keeps your local settings and reports.
 
-You can also launch `dist\PC-Protector.exe` directly. Opening this file does not register it for startup. Enabling startup manually creates a stable copy in the installation directory if needed.
+You can also launch `PC-Protector.exe` directly. Opening this file does not register it for startup. Enabling startup manually creates a stable copy in the installation directory if needed.
 
 ## Dashboard
 
