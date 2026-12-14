@@ -1,6 +1,6 @@
 # PC Protector
 
-[**Download for Windows x64**](https://github.com/Krixishere/PC-Protector/releases/latest/download/PC-Protector-Setup.exe) · [Standalone EXE](https://github.com/Krixishere/PC-Protector/releases/latest/download/PC-Protector.exe) · [**Releases**](https://github.com/Krixishere/PC-Protector/releases)
+[**Download for Windows x64**](https://github.com/Krixishere/PC-Protector/releases/latest/download/PC-Protector-Setup.exe) · [Standalone EXE](https://github.com/Krixishere/PC-Protector/releases/latest/download/PC-Protector.exe) · [**Releases**](https://github.com/Krixishere/PC-Protector/releases) · [**Contributors**](https://github.com/Krixishere/PC-Protector/graphs/contributors)
 
 PC Protector is a native Rust desktop app for 64-bit Windows. It monitors system performance, saves readings for crash analysis and includes memory and temporary file tools. It has no antivirus or malware scanning features.
 
