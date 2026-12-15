@@ -13,7 +13,9 @@ const names = {
   Gamepad: 'gamepad-2', Gauge: 'gauge', Leaf: 'leaf', Search: 'scan-search',
   Check: 'check', Warning: 'triangle-alert', Zap: 'zap', Arrow: 'arrow-right',
   Chevron: 'chevron-right', Gpu: 'gpu', Tune: 'sliders-horizontal',
-  Chart: 'chart-no-axes-combined', Tray: 'panel-bottom', Broom: 'brush-cleaning'
+  Chart: 'chart-no-axes-combined', Tray: 'panel-bottom', Broom: 'brush-cleaning',
+  Heart: 'heart', Code: 'code-xml', Book: 'book-open', Calendar: 'calendar-clock',
+  Cancel: 'circle-x', Bin: 'trash-2', Down:'chevron-down', Radar:'radar', Box:'package', External:'arrow-up-right'
 };
 function convert(name) {
   const xml = fs.readFileSync(root+'/icons/'+name+'.svg','utf8');
@@ -24,6 +26,10 @@ function convert(name) {
     if (kind === 'rect') ops.push(['Rect',x,y,width,height,rx]);
     else if (kind === 'circle') ops.push(['Circle',cx,cy,r]);
     else if (kind === 'line') ops.push(['M',a.x1,a.y1],['L',a.x2,a.y2]);
+    else if (kind === 'polyline') {
+      const points=a.points.trim().split(/[ ,\s]+/);
+      for(let i=0;i<points.length;i+=2) ops.push([i===0?'M':'L',points[i],points[i+1]]);
+    }
     else if (kind === 'path') {
       const curve = svgpath(a.d).abs().unshort().unarc().round(3);
       if (curve.err) throw Error(curve.err);

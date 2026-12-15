@@ -47,7 +47,7 @@ fn settings_controls_fit_at_minimum_size_and_respect_reduced_motion() {
             let mut shown = Vec::<RECT>::new();
             for (button, placement) in BUTTONS.into_iter().zip(v.buttons(client)) {
                 let expected = NAV.contains(&button)
-                    || button == ProfileLink
+                    || button == Credits
                     || SETTINGS_TABS.contains(&button)
                     || button == Quit
                     || settings_buttons(tab).contains(&button);
@@ -55,7 +55,7 @@ fn settings_controls_fit_at_minimum_size_and_respect_reduced_motion() {
                 if let Some((area, label, enabled)) = placement {
                     assert!(enabled && !label.is_empty());
                     assert!(area.left >= 0 && area.right <= client.right);
-                    assert!(area.top >= 0 && area.bottom <= client.bottom - px(46, dpi));
+                    assert!(area.top >= 0 && area.bottom <= client.bottom);
                     for other in &shown {
                         assert!(
                             area.bottom <= other.top
@@ -94,20 +94,58 @@ fn render_previews() {
         (Page::Overview, "compact"),
         (Page::Overview, "inspection"),
         (Page::Diagnostics, "diagnostics"),
+        (Page::Incidents, "empty-history"),
+        (Page::Incidents, "history"),
+        (Page::Incidents, "compact-history"),
         (Page::Settings, "settings"),
         (Page::Presets, "profiles"),
         (Page::Cleanup, "cleanup"),
+        (Page::Cleanup, "scanning"),
         (Page::Cleanup, "scan"),
+        (Page::Cleanup, "compact-clean"),
+        (Page::Credits, "credits"),
         (Page::Overview, "scaled"),
         (Page::Settings, "monitoring"),
         (Page::Settings, "alerts"),
     ] {
         v.navigate(page);
-        v.dpi = if name == "scaled" { 144 } else { 96 };
-        v.previews = if name == "scan" {
-            [Some((216, "530 MB".into())), Some((47, "8.4 MB".into()))]
+        if page == Page::Incidents {
+            v.set_incidents(if name == "empty-history" {
+                vec![]
+            } else {
+                fake_incidents()
+            });
+            if name == "compact-history" {
+                v.change_incident(Older);
+            }
+            v.motion_enabled = false;
         } else {
-            [None, None]
+            v.motion_enabled = true;
+        }
+        v.dpi = if name == "scaled" { 144 } else { 96 };
+        v.set_busy(name == "scanning");
+        v.config.cleanup.schedule = usize::from(name == "scanning");
+        v.scan = if name == "scanning" {
+            let progress = cleanup::Progress::default();
+            progress
+                .source
+                .store(2, std::sync::atomic::Ordering::Relaxed);
+            progress
+                .checked
+                .store(1216, std::sync::atomic::Ordering::Relaxed);
+            ScanState::Running(std::sync::Arc::new(progress))
+        } else if name == "scan" {
+            ScanState::Done(
+                cleanup::Summary {
+                    counts: [123, 346, 15, 12, 65],
+                    bytes: [124000000, 340000000, 48000000, 10500000, 16000000],
+                    visited: [true; 5],
+                    ..Default::default()
+                },
+                chrono::Local::now(),
+            )
+        } else {
+            ScanState::Ready
         };
         v.entered = Instant::now() - Duration::from_secs(2);
         v.settings_tab = match name {
@@ -116,7 +154,7 @@ fn render_previews() {
             _ => GeneralTab,
         };
         unsafe {
-            let (w, h) = if name == "compact" {
+            let (w, h) = if name.starts_with("compact") {
                 (MIN_WIDTH, MIN_HEIGHT)
             } else {
                 (px(START_WIDTH, v.dpi), px(START_HEIGHT, v.dpi))
@@ -135,7 +173,7 @@ fn render_previews() {
             let old = SelectObject(dc, bitmap);
             let client = rect(0, 0, w, h);
             if name == "inspection" {
-                v.chart_pointer(client, Some((702, 369)), true);
+                v.chart_pointer(client, Some((465, 409)), true);
             }
             if page == Page::Overview {
                 let mut timings = Vec::new();
@@ -156,10 +194,13 @@ fn render_previews() {
             }
             super::super::motion::paint_window(&v, dc, client);
             for (index, (button, pos)) in BUTTONS.into_iter().zip(v.buttons(client)).enumerate() {
-                if let Some((r, _, _)) = pos {
+                if let Some((r, _, enabled)) = pos {
                     SetViewportOrgEx(dc, r.left, r.top, null_mut());
                     let mut item: DRAWITEMSTRUCT = std::mem::zeroed();
                     item.hDC = dc;
+                    if !enabled {
+                        item.itemState |= ODS_DISABLED;
+                    }
                     item.rcItem = rect(0, 0, r.right - r.left, r.bottom - r.top);
                     super::super::motion::paint_button(&v, &item, button, index);
                 }
@@ -218,7 +259,7 @@ pub(super) fn sample_history() -> Heartbeat {
             cpu_temp_c: None,
             gpu: Some(GpuSample {
                 name: "NVIDIA GeForce RTX 4070".into(),
-                temp_c: Some(52.),
+                temp_c: Some(52. + 3. * ((t - 60.) * 0.25).sin() + 0.85 * ((t - 60.) * 0.8).sin()),
                 power_w: Some(68.),
                 util_pct: Some(12. + 6. * (t * 0.24).sin()),
                 ..Default::default()
@@ -226,7 +267,22 @@ pub(super) fn sample_history() -> Heartbeat {
             on_battery: None,
             battery_pct: None,
             top_cpu: vec![],
-            top_ram: vec![],
+            top_ram: [
+                "Code.exe",
+                "Browser.exe",
+                "Design.exe",
+                "Explorer.exe",
+                "Music.exe",
+            ]
+            .into_iter()
+            .zip([2645, 2187, 1350, 769, 403])
+            .map(|(name, ram_mb)| crate::state::ProcInfo {
+                name: name.to_string(),
+                count: 1,
+                cpu_pct: 1.,
+                ram_mb,
+            })
+            .collect(),
         });
     }
     hb
@@ -270,4 +326,182 @@ fn overview_actions_fit_and_switch_to_diagnosis_after_a_crash() {
             }
         }
     }
+}
+
+#[test]
+fn private_font_faces_are_selected_by_windows() {
+    assert!(bundled_fonts());
+    unsafe {
+        let dc = CreateCompatibleDC(null_mut());
+        for (size, weight, expected) in [
+            (13, 400, "Inter"),
+            (14, 600, "Inter SemiBold"),
+            (28, 600, "Inter Display SemiBold"),
+        ] {
+            let f = font(96, size, weight);
+            let prev = SelectObject(dc, f);
+            let mut family = [0u16; 64];
+            let n = GetTextFaceW(dc, 64, family.as_mut_ptr());
+            SelectObject(dc, prev);
+            DeleteObject(f);
+            assert!(n > 0);
+            let got = String::from_utf16_lossy(&family[..n as usize]);
+            assert_eq!(got.trim_end_matches('\0'), expected);
+        }
+        DeleteDC(dc);
+    }
+}
+
+#[test]
+fn cleanup_actions_fit_and_require_an_explicit_scope() {
+    for dpi in [84, 96, 120, 144, 192] {
+        let mut v = View::new(dpi);
+        v.navigate(Page::Cleanup);
+        let client = rect(0, 0, px(MIN_WIDTH, dpi), px(MIN_HEIGHT, dpi));
+        let button =
+            |v: &View, b: Button| v.buttons(client)[BUTTONS.iter().position(|k| *k == b).unwrap()];
+        assert!(!button(&v, AutoRemove).unwrap().2);
+        v.config.cleanup.selected = [false; 5];
+        assert!(!button(&v, StartScan).unwrap().2);
+        assert!(!button(&v, ScanSchedule).unwrap().2);
+        v.config.cleanup.selected = [true; 5];
+        v.config.cleanup.schedule = 2;
+        assert!(button(&v, AutoRemove).unwrap().2);
+        for b in LOCATIONS {
+            assert!(button(&v, b).unwrap().2);
+        }
+        v.set_busy(true);
+        v.scan = ScanState::Running(Default::default());
+        let (_, name, enabled) = button(&v, StartScan).unwrap();
+        assert_eq!(name, "Cancel");
+        assert!(enabled);
+        for b in LOCATIONS
+            .into_iter()
+            .chain([FileAge, ScanSchedule, AutoRemove])
+        {
+            assert!(!button(&v, b).unwrap().2);
+        }
+        v.set_busy(false);
+        v.scan = ScanState::Done(cleanup::Summary::default(), chrono::Local::now());
+        assert!(button(&v, RemoveScan).is_none());
+        if let ScanState::Done(ref mut s, _) = v.scan {
+            s.counts[0] = 4;
+        }
+        assert!(button(&v, RemoveScan).unwrap().2);
+        let mut seen = Vec::<RECT>::new();
+        for (r, _, _) in v.buttons(client).into_iter().flatten() {
+            assert!(
+                r.left >= 0 && r.top >= 0 && r.right <= client.right && r.bottom <= client.bottom
+            );
+            for t in &seen {
+                assert!(
+                    r.bottom <= t.top
+                        || r.top >= t.bottom
+                        || r.left >= t.right
+                        || r.right <= t.left,
+                    "dpi {dpi}: {:?} and {:?}",
+                    (r.left, r.top, r.right, r.bottom),
+                    (t.left, t.top, t.right, t.bottom)
+                );
+            }
+            seen.push(r);
+        }
+    }
+}
+
+#[test]
+fn compact_history_preserves_recent_processes_and_live_data() {
+    let mut hb = sample_history();
+    for sample in hb.samples.iter_mut() {
+        sample.top_cpu = sample.top_ram.clone();
+    }
+    let disk = hb.for_disk();
+    assert_eq!(disk.samples.len(), hb.samples.len());
+    for (i, s) in disk.samples.iter().rev().enumerate() {
+        assert_eq!(s.top_cpu.len(), if i < 12 { 5 } else { 1 });
+        assert_eq!(s.top_ram.len(), if i < 12 { 5 } else { 0 });
+    }
+    assert!(hb
+        .samples
+        .iter()
+        .all(|s| s.top_cpu.len() == 5 && s.top_ram.len() == 5));
+}
+
+fn fake_incidents() -> Vec<crate::state::IncidentSummary> {
+    use crate::diagnose::{self, CrashKind, Incident};
+    let now = chrono::Local::now();
+    let hb = sample_history();
+    [1, 1, 6, 13, 22]
+        .into_iter()
+        .enumerate()
+        .map(|(i, days)| {
+            let date = now.date_naive() - chrono::Duration::days(days);
+            let when = date
+                .and_hms_opt(16 - i as u32, 42, 18)
+                .unwrap()
+                .and_local_timezone(chrono::Local)
+                .earliest()
+                .unwrap()
+                .to_utc();
+            let event = Incident {
+                record_id: 41623 - i as u64 * 407,
+                boot_time: when + chrono::Duration::minutes(1),
+                crash_time: Some(when),
+                kind: if i % 2 == 0 {
+                    CrashKind::Bsod(0x116)
+                } else {
+                    CrashKind::PowerLoss
+                },
+                sleep_in_progress: false,
+                bugcheck_text: None,
+                dump_file: None,
+                related: vec![],
+            };
+            let analysis = diagnose::analyze(&event, None);
+            let mut s = crate::startup::summarize(&event, &analysis, None);
+            if i == 0 {
+                let mut r = hb.last().unwrap().clone();
+                r.t = when - chrono::Duration::seconds(4);
+                r.cpu_pct = 64.;
+                r.ram_used_mb = 11360;
+                r.gpu.as_mut().unwrap().temp_c = Some(74.);
+                s.reading = Some(r);
+            }
+            s
+        })
+        .collect()
+}
+
+#[test]
+fn timeline_cycles_events_on_one_date_and_preserves_selection_after_refresh() {
+    let mut v = View::new(96);
+    v.navigate(Page::Incidents);
+    let mut events = fake_incidents();
+    let json = serde_json::to_string(&events).unwrap();
+    v.set_incidents(serde_json::from_str(&json).unwrap());
+    assert!(v.selected_incident().unwrap().reading.is_some());
+    let client = rect(0, 0, START_WIDTH, START_HEIGHT);
+    let (left, right) = v.content(client);
+    let pointer = Some((left + 18 + (right - left - 36) * 57 / 60, 218));
+    assert!(v.incident_pointer(client, pointer, true));
+    let second = events[1].id;
+    assert_eq!(v.selected_incident().unwrap().id, second);
+    assert!(v.selected_incident().unwrap().reading.is_none());
+    v.change_incident(NextCause);
+    v.change_incident(Newer);
+    assert_eq!(v.selected_incident().unwrap().id, events[0].id);
+    v.change_incident(Older);
+    events.swap(0, 1);
+    v.set_incidents(events);
+    assert_eq!(v.selected_incident().unwrap().id, second);
+    assert!(!v.incident_enabled(Newer));
+    v.set_incidents(Vec::new());
+    assert!(v.selected_incident().is_none());
+    assert!(!v.incident_enabled(IncidentReport));
+    let old: crate::state::IncidentSummary = serde_json::from_str(
+        r#"{"id":7,"when":"2026-03-16T13:32:15Z","title":"Saved","details":"Older report"}"#,
+    )
+    .unwrap();
+    assert!(old.reading.is_none());
+    assert_eq!(old.details, "Older report");
 }

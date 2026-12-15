@@ -12,7 +12,7 @@ pub enum Sev {
     Crit,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum CrashKind {
     /// Kernel-Power 41 with no stop code or recorded button press.
     PowerLoss,
@@ -37,7 +37,9 @@ pub struct Incident {
     pub related: Vec<SysEvent>,
 }
 
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Cause {
+    #[serde(skip)]
     pub key: &'static str,
     pub title: String,
     pub why: String,
@@ -57,6 +59,7 @@ impl Cause {
     }
 }
 
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Analysis {
     pub headline: String,
     pub explanation: String,
@@ -380,6 +383,17 @@ pub fn find_incidents(events: &[SysEvent]) -> Vec<Incident> {
 /// Match the monitor session to a particular incident.
 pub fn heartbeat_matches(hb: &Heartbeat, inc: &Incident, events: &[SysEvent]) -> bool {
     if hb.clean_exit || hb.last_update > inc.boot_time {
+        return false;
+    }
+    // A previous session can be days old if the monitor was disabled. Never
+    // attribute its readings to a later crash just because it was not closed cleanly.
+    if let Some(time) = inc.crash_time {
+        if hb.last_update > time + Duration::seconds(10)
+            || time - hb.last_update > Duration::minutes(2)
+        {
+            return false;
+        }
+    } else if inc.boot_time - hb.last_update > Duration::minutes(15) {
         return false;
     }
     // An intervening startup event (6005) rules out a match.
@@ -840,6 +854,13 @@ mod tests {
         let mut heartbeat = Heartbeat::new();
         heartbeat.last_update = inc.boot_time - Duration::seconds(15);
         assert!(heartbeat_matches(&heartbeat, inc, &log));
+        let mut timed = inc.clone();
+        timed.crash_time = Some(inc.boot_time - Duration::seconds(12));
+        assert!(heartbeat_matches(&heartbeat, &timed, &log));
+        heartbeat.last_update = inc.boot_time - Duration::hours(5);
+        assert!(!heartbeat_matches(&heartbeat, &timed, &log));
+        assert!(!heartbeat_matches(&heartbeat, inc, &log));
+        heartbeat.last_update = inc.boot_time - Duration::seconds(15);
         heartbeat.clean_exit = true;
         assert!(!heartbeat_matches(&heartbeat, inc, &log));
     }

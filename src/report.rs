@@ -42,13 +42,13 @@ fn rich(s: &str) -> String {
 
 const CSS: &str = r#"
 :root{--bg:#0d1017;--bg2:#11151e;--card:#161b26;--card2:#1c2230;--line:#252c3c;--txt:#eaeef6;--mut:#8b94a8;--faint:#5c657a;
---acc:#4087ff;--acc2:#53beff;--red:#f87171;--org:#fbbf24;--grn:#34d399;--blu:#60a5fa;--r:16px}
+--acc:#2ac9aa;--acc2:#59e9c8;--red:#f87171;--org:#fbbf24;--grn:#34d399;--blu:#60a5fa;--r:16px}
 *{box-sizing:border-box}html{scroll-behavior:smooth}
-body{margin:0;background:radial-gradient(1200px 600px at 10% -10%,#4087ff1f,transparent 60%),radial-gradient(900px 500px at 110% 0%,#53beff14,transparent 55%),var(--bg);
-color:var(--txt);font:15px/1.6 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;min-height:100vh}
+body{margin:0;background:radial-gradient(1200px 600px at 10% -10%,#2ac9aa1f,transparent 60%),radial-gradient(900px 500px at 110% 0%,#59e9c814,transparent 55%),var(--bg);
+color:var(--txt);font:15px/1.6 "Inter","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;min-height:100vh}
 .top{position:sticky;top:0;z-index:5;backdrop-filter:blur(14px);background:#0d1017cc;border-bottom:1px solid var(--line)}
 .top .in{max-width:1040px;margin:0 auto;padding:12px 24px;display:flex;align-items:center;gap:12px}
-.logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,var(--acc),var(--acc2));display:grid;place-items:center;box-shadow:0 6px 20px #4087ff55}
+.logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,var(--acc),var(--acc2));display:grid;place-items:center;box-shadow:0 6px 20px #2ac9aa55}
 .brand b{display:block;font-size:15px}.brand span{color:var(--faint);font-size:12px}
 .top .when{margin-left:auto;color:var(--mut);font-size:13px}
 main{max-width:1040px;margin:0 auto;padding:34px 24px 70px}
@@ -88,7 +88,7 @@ ol.fix span:before{content:counter(s)". ";color:var(--acc);font-weight:700}
 table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
 th{color:var(--mut);font-weight:600;font-size:12px;text-transform:uppercase;letter-spacing:.5px}tr:hover td{background:#ffffff05}
 td.num{text-align:right;font-variant-numeric:tabular-nums}
-code{background:#4087ff1f;color:#92c0ff;padding:2px 7px;border-radius:6px;font-family:"Cascadia Code",Consolas,monospace;font-size:13px}
+code{background:#2ac9aa1f;color:#92c0ff;padding:2px 7px;border-radius:6px;font-family:"Cascadia Code",Consolas,monospace;font-size:13px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}
 .stat{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:var(--r);padding:18px 20px;animation:up .5s cubic-bezier(.2,.8,.2,1) both}
 .stat .v{font-size:30px;font-weight:800;letter-spacing:-.5px}.stat .l{color:var(--mut);font-size:13px}
@@ -101,7 +101,7 @@ code{background:#4087ff1f;color:#92c0ff;padding:2px 7px;border-radius:6px;font-f
 
 const LOGO: &str = r##"<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12.5H7L9.5 6L14 19L16.5 12.5H21.5"/></svg>"##;
 
-const FAVICON: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%234087ff'/%3E%3Cstop offset='1' stop-color='%2353beff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='24' height='24' rx='6' fill='url(%23g)'/%3E%3Cpath d='M3 12.5h4l2.5-6.5 4.5 13 2.5-6.5H21' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E";
+const FAVICON: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%232ac9aa'/%3E%3Cstop offset='1' stop-color='%2359e9c8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='24' height='24' rx='6' fill='url(%23g)'/%3E%3Cpath d='M3 12.5h4l2.5-6.5 4.5 13 2.5-6.5H21' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E";
 
 pub const ICON_ALERT: &str = r#"<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 9.5v4.5"/><circle cx="12" cy="17" r=".6" fill="currentColor"/></svg>"#;
 pub const ICON_OK: &str = r#"<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5l7.5 3v5.5c0 5-3.5 8.5-7.5 10.5C8 19.5 4.5 16 4.5 11V5.5z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>"#;
@@ -347,6 +347,27 @@ fn analysis_html(a: &Analysis) -> String {
         h.push_str("</ol></div>");
     }
     h
+}
+
+pub fn incident_report(s: &crate::state::IncidentSummary) -> std::io::Result<PathBuf> {
+    let mut b = format!(
+        r#"<h1>{}</h1><div class="sub">{} · {} · Kernel-Power 41 · Record {}</div><div class="card">"#,
+        esc(&s.title),
+        if s.restart_only { "Restart" } else { "Event" },
+        fmt_time(s.when),
+        s.id
+    );
+    if let Some(a) = &s.analysis {
+        b.push_str(&analysis_html(a));
+    } else {
+        let _ = write!(b, "<pre>{}</pre>", esc(&s.details));
+    }
+    b.push_str("</div>");
+    if let Some(reading) = &s.reading {
+        b.push_str("<h2>Last recorded sample</h2>");
+        b.push_str(&samples_table(&[reading], 1));
+    }
+    save(&format!("incident-{}", s.id), &page("Incident report", &b))
 }
 
 // Crash report

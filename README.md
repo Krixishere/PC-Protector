@@ -6,7 +6,7 @@ PC Protector is a native Rust desktop app for Windows 10 and 11 (x64). Its Engli
 
 ![PC Protector dashboard with sample readings](previews/overview.png)
 
-[Chart inspection](previews/inspection.png) · [Diagnostics](previews/diagnostics.png) · [Profiles](previews/profiles.png) · [Cleanup](previews/cleanup.png) · [General settings](previews/settings.png) · [Monitoring](previews/monitoring.png) · [Alerts](previews/alerts.png)
+[Chart inspection](previews/inspection.png) · [Diagnostics](previews/diagnostics.png) · [Profiles](previews/profiles.png) · [Cleanup](previews/cleanup.png) · [General settings](previews/settings.png) · [Monitoring](previews/monitoring.png) · [Alerts](previews/alerts.png) · [Credits](previews/credits.png)
 
 ## Install and update
 
@@ -24,12 +24,31 @@ You can also launch `PC-Protector.exe` directly. Opening this file does not regi
 
 ## Dashboard
 
-- **Overview** shows processor and memory use, GPU temperature and power draw when available, and recent warnings or crashes. Select **Optimize RAM** to trim eligible background processes.
+- **Overview** shows processor and memory use, GPU temperature and power draw when available, and recent warnings or crashes. Switch **Top processes** between CPU and RAM to see the five largest users of each resource. Select **Optimize RAM** to trim eligible background processes.
 - **Performance history** plots utilization percentages. Select **CPU**, **RAM** or **GPU** to change the visible lines. Choose **1 min**, **5 min** or **All** to show recent or all retained readings from this session. Hover for the nearest sample, click to pin it and click again to release. Pins expire when their reading leaves the time range. Missing sensors display a dash. The preview images use sample data.
 - **Profiles** offers Gaming, Balanced, Quiet and Crash Watch. The first three also request a Windows power plan. Crash Watch leaves that plan unchanged. Choose **Customize** to change monitoring preferences. Editing a profile setting saves a **Custom** profile, available again through **Apply custom** after switching presets. Restoring it keeps the current Windows power plan.
-- **Cleanup** previews temporary files and supported Chrome, Edge, Brave and Firefox cache files older than two days. File removal requires confirmation. The scan limits each batch to 10,000 candidates and skips files that changed or are locked.
+- **Cleanup** scans selected temporary files and browser caches, with optional scheduling and separate memory tools.
 - **System specs** lists processor, RAM, display adapters, Windows, motherboard and system drive details.
 - **Diagnostics** opens the latest diagnosis, a 30-day history, local HTML reports and the reports folder. Findings are possible explanations for Windows events. A missing stop code alone cannot establish the cause.
+- **Credits** links to the repository, project credits and bundled license notices.
+
+### Cleanup
+
+![Scan controls with sample data](previews/cleanup.png)
+
+1. Under **Scan locations**, choose the current user's Windows Temp folder and individual Chrome, Edge, Brave or Firefox caches. Choose **Files older than** to set a minimum age of 2, 7, 14 or 30 days.
+2. Select **Start scan**. The app [scans in the background](previews/scanning.png). Use **Cancel** to stop it. Review the [file counts and estimated size for each location](previews/scan.png). Manual scans always ask before deleting files.
+3. For automatic scanning, choose **On launch**, **Daily** or **Weekly**. Daily and weekly scans run after 24 hours or seven days, including on the next launch if the app was closed. Schedules run while PC Protector is open or in the tray. Enable Windows startup separately if desired.
+
+**Auto-remove files** is off by default. This is a separate, optional confirmation for permanent deletion after scheduled scans. Changing the schedule, locations or file age turns it off. A scan that hits the 10,000-file limit or reports a read error requires manual review. Removal skips locked files and rechecks file attributes and paths. Browser history, passwords and cookies are outside the selected cache folders.
+
+### Crash history
+
+![Crash timeline and diagnosis using a simulated event](previews/history.png)
+
+Open **Diagnostics → View history** to explore the last 30 calendar days. Select a highlighted day, select it again to cycle through events, or use **Newer** and **Older**. A card identifies a blue screen, forced shutdown or unexpected shutdown, along with the stop code when available, nearby WHEA events and the Windows record ID. A timestamp marked **Restart** is the boot time when an estimated shutdown time was unavailable.
+
+**Last reading** shows CPU use, RAM use and GPU temperature when a recent sample can be matched to the event. **Next cause** cycles through possible explanations and suggested checks. **Full report** opens an HTML report for the selected event in your browser. **Export HTML** saves a separate history report from the Windows System log. A stop code, nearby warning or high reading alone does not establish a cause.
 
 ### Preferences
 
@@ -53,7 +72,7 @@ PC Protector stores files in `%LOCALAPPDATA%\PCProtector`.
 | --- | --- |
 | `config.json` | Profile, thresholds and preferences |
 | `heartbeat.json` | Up to 300 recent readings with detailed process lists for the latest 12 |
-| `incidents.json` | Acknowledged Windows event IDs and the latest diagnosis |
+| `incidents.json` | Acknowledged Windows event IDs, the latest diagnosis and up to 128 previous matched readings with their diagnoses |
 | `Reports\` | HTML reports with system and process details |
 | `pc-protector.log` | Local activity and errors |
 
@@ -84,7 +103,9 @@ cargo test --release --locked
 
 Use `cargo test --release --locked render_previews -- --ignored --nocapture` to render the dashboard with synthetic readings in `target`. Run `cargo test --release --locked read_installed_gpu -- --ignored` only on a compatible NVIDIA system. The two distributable EXEs in `dist` are unsigned unless you sign them separately.
 
-### Icons and notices
+### Fonts, icons and notices
+
+[Inter 4.1 and Inter Display](https://github.com/rsms/inter/releases/tag/v4.1) are embedded in the EXE and loaded privately for the dashboard. No system font installation is needed. The unmodified static fonts are distributed under the [SIL Open Font License 1.1](assets/fonts/LICENSE.txt).
 
 [Lucide](https://lucide.dev/) 1.91.0 icons are compiled into the app as GDI+ paths. The original notices are in [assets/LUCIDE-LICENSE.txt](assets/LUCIDE-LICENSE.txt). No extra font, JavaScript runtime or network access is required by the app. To regenerate the vector data, install `svgpath@2.6.0` for Node.js and run `node tools/import-icons.cjs PATH_TO_EXTRACTED_LUCIDE_STATIC` using the `lucide-static@1.91.0` npm package.
 

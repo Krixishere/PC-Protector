@@ -5,7 +5,7 @@ mod motion;
 mod specs;
 mod view;
 
-use crate::cleanup::{self, Outcome, Preview, Scope};
+use crate::cleanup::{self, Outcome, Preview};
 use crate::state::{reports_dir, Config, Heartbeat, IncidentSummary, Seen};
 use crate::winutil::{open_path, run_elevated, wide};
 use crate::{appicon, autostart, presets, ram, report, startup};
@@ -17,12 +17,13 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
+use view::ScanState;
 use view::{Button, Page, View, BUTTONS, MIN_HEIGHT, MIN_WIDTH, START_HEIGHT, START_WIDTH};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Controls::{SetWindowTheme, DRAWITEMSTRUCT};
+use windows_sys::Win32::UI::Controls::DRAWITEMSTRUCT;
 use windows_sys::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow, SetProcessDpiAwarenessContext,
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -35,8 +36,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 const CLASS: &str = "PCProtector.Panel";
 const SHOW_PANEL: u32 = WM_APP + 1;
 const WINDOW_STYLE: u32 = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
-const HISTORY_LIST: usize = 100;
-const HISTORY_DETAIL: usize = 101;
 const MOTION_TIMER: usize = 1;
 const WM_MOUSELEAVE_MSG: u32 = 0x02A3;
 
@@ -86,7 +85,12 @@ fn value_menu(
                 menu,
                 flags,
                 index + 1,
-                wide(&format!("{value}{unit}")).as_ptr(),
+                wide(&if unit == "schedule" {
+                    cleanup::PERIODS[index].into()
+                } else {
+                    format!("{value}{unit}")
+                })
+                .as_ptr(),
             ) == 0
             {
                 let error = io::Error::last_os_error();
@@ -112,12 +116,10 @@ thread_local! {
     static VIEW: RefCell<Option<View>> = const { RefCell::new(None) };
     static CLICK: Cell<Option<Button>> = const { Cell::new(None) };
     static RESIZE: Cell<bool> = const { Cell::new(false) };
-    static SELECTED: Cell<bool> = const { Cell::new(false) };
     /// Index of the hovered button in BUTTONS.
     static HOVER: Cell<Option<usize>> = const { Cell::new(None) };
     /// Original procedure for subclassed buttons.
     static BUTTON_PROC: Cell<isize> = const { Cell::new(0) };
-    static CONTROL_BRUSH: Cell<HBRUSH> = const { Cell::new(null_mut()) };
 }
 
 /// Build a native icon with per-pixel alpha.
@@ -221,18 +223,10 @@ unsafe extern "system" fn button_proc(
     CallWindowProcW(original, hwnd, message, wparam, lparam)
 }
 
-fn control_brush() -> HBRUSH {
-    CONTROL_BRUSH.with(|b| {
-        if b.get().is_null() {
-            b.set(unsafe { CreateSolidBrush(view::CARD) });
-        }
-        b.get()
-    })
-}
-
 enum Job {
     Notice(String),
     Scanned(Preview),
+    Canceled,
     Removed(Outcome),
     Report(std::path::PathBuf),
     Saved(std::path::PathBuf),
@@ -244,12 +238,10 @@ pub struct Dashboard {
     hwnd: HWND,
     buttons: [HWND; BUTTONS.len()],
     job: Option<Receiver<Result<Job, String>>>,
-    previews: [Option<Preview>; 2],
-    list: HWND,
-    details: HWND,
-    incidents: Vec<IncidentSummary>,
-    control_font: HFONT,
-    font_dpi: u32,
+    preview: Option<Preview>,
+    auto_remove_after_scan: bool,
+    next_check: Instant,
+    first_check: bool,
     refresh_incidents: bool,
     autostart_checked: Instant,
 }
@@ -330,12 +322,10 @@ impl Dashboard {
                 hwnd,
                 buttons: [null_mut(); BUTTONS.len()],
                 job: None,
-                previews: [None, None],
-                list: null_mut(),
-                details: null_mut(),
-                incidents: Vec::new(),
-                control_font: null_mut(),
-                font_dpi: 0,
+                preview: None,
+                auto_remove_after_scan: false,
+                next_check: Instant::now(),
+                first_check: true,
                 refresh_incidents: false,
                 autostart_checked: Instant::now() - Duration::from_secs(60),
             };
@@ -371,50 +361,6 @@ impl Dashboard {
                     BUTTON_PROC.with(|p| p.set(previous));
                 }
             }
-            panel.list = CreateWindowExW(
-                0,
-                wide("LISTBOX").as_ptr(),
-                null(),
-                WS_CHILD
-                    | WS_TABSTOP
-                    | WS_VSCROLL
-                    | LBS_NOTIFY as u32
-                    | LBS_NOINTEGRALHEIGHT as u32,
-                0,
-                0,
-                0,
-                0,
-                hwnd,
-                HISTORY_LIST as HMENU,
-                instance,
-                null(),
-            );
-            panel.details = CreateWindowExW(
-                0,
-                wide("EDIT").as_ptr(),
-                null(),
-                WS_CHILD
-                    | WS_TABSTOP
-                    | WS_VSCROLL
-                    | ES_MULTILINE as u32
-                    | ES_READONLY as u32
-                    | ES_AUTOVSCROLL as u32,
-                0,
-                0,
-                0,
-                0,
-                hwnd,
-                HISTORY_DETAIL as HMENU,
-                instance,
-                null(),
-            );
-            if panel.list.is_null() || panel.details.is_null() {
-                return Err(io::Error::last_os_error());
-            }
-            // Use dark scrollbars for the history list and details.
-            let dark = wide("DarkMode_Explorer");
-            SetWindowTheme(panel.list, dark.as_ptr(), null());
-            SetWindowTheme(panel.details, dark.as_ptr(), null());
             panel.render();
             Ok(panel)
         }
@@ -425,10 +371,13 @@ impl Dashboard {
     }
 
     pub fn show_incident(&mut self, incident: IncidentSummary) {
-        self.incidents.clear();
-        self.populate_incidents(vec![incident]);
-        edit_view(|view| view.navigate(Page::Incidents));
-        self.refresh_incidents = true;
+        let in_window = incident.when.with_timezone(&chrono::Local).date_naive()
+            >= chrono::Local::now().date_naive() - chrono::Duration::days(29);
+        edit_view(|view| {
+            view.set_incidents(vec![incident]);
+            view.navigate(Page::Incidents)
+        });
+        self.refresh_incidents = in_window;
         self.show();
     }
 
@@ -451,6 +400,16 @@ impl Dashboard {
         unsafe { IsWindowVisible(self.hwnd) != 0 && IsDialogMessageW(self.hwnd, message) != 0 }
     }
 
+    pub fn poll_interval_ms(&self) -> u32 {
+        if self.job.is_none()
+            && unsafe { IsWindowVisible(self.hwnd) == 0 || IsIconic(self.hwnd) != 0 }
+        {
+            1000
+        } else {
+            250
+        }
+    }
+
     pub fn poll(
         &mut self,
         hb: &Mutex<Heartbeat>,
@@ -460,9 +419,6 @@ impl Dashboard {
     ) {
         if let Some(action) = CLICK.with(Cell::take) {
             self.action(action, hb, cfg, autostart_enabled);
-        }
-        if SELECTED.with(Cell::take) {
-            self.select_incident();
         }
         if let Some(job) = &self.job {
             let result = match job.try_recv() {
@@ -474,36 +430,47 @@ impl Dashboard {
             };
             if let Some(result) = result {
                 self.job = None;
+                let mut remove = false;
                 let (notice, error) = match result {
                     Ok(Job::Notice(notice)) => (notice, false),
                     Ok(Job::Scanned(preview)) => {
-                        let label = if preview.count() == 0 {
-                            "No files are old enough to remove.".to_owned()
+                        let canceled = edit_view(
+                            |v| matches!(&v.scan,ScanState::Running(p) if p.cancel.load(Ordering::Relaxed)),
+                        );
+                        if canceled {
+                            edit_view(|v| v.scan = ScanState::Canceled);
+                            ("Scan canceled. No files removed.".into(), false)
                         } else {
-                            format!(
-                                "Ready to remove {} files · {}{}.",
-                                preview.count(),
-                                cleanup::size(preview.bytes),
-                                if preview.limited {
-                                    " · scan limit reached"
-                                } else {
-                                    ""
-                                }
-                            )
-                        };
-                        let index = scope_index(preview.scope);
-                        self.previews[index] = Some(preview);
-                        (label, false)
+                            let summary = preview.summary;
+                            let label = if summary.limited {
+                                "Batch limit reached. Scan again after cleanup."
+                            } else if summary.skipped > 0 {
+                                "Some locations were unreadable. Review the partial results."
+                            } else if preview.count() == 0 {
+                                "No matching files."
+                            } else {
+                                "Scan complete. Review the results in Cleanup."
+                            };
+                            remove = summary.can_auto_remove(self.auto_remove_after_scan);
+                            edit_view(|v| v.scan = ScanState::Done(summary, chrono::Local::now()));
+                            self.preview = (preview.count() > 0).then_some(preview);
+                            (label.to_owned(), false)
+                        }
                     }
-                    Ok(Job::Removed(outcome)) => (
-                        format!(
+                    Ok(Job::Canceled) => {
+                        edit_view(|v| v.scan = ScanState::Canceled);
+                        ("Scan canceled. No files removed.".into(), false)
+                    }
+                    Ok(Job::Removed(outcome)) => {
+                        let text = format!(
                             "Removed {} files ({}) · skipped {}.",
                             outcome.removed,
                             cleanup::size(outcome.bytes),
-                            outcome.skipped,
-                        ),
-                        false,
-                    ),
+                            outcome.skipped
+                        );
+                        edit_view(|v| v.scan = ScanState::Removed(outcome));
+                        (text, false)
+                    }
                     Ok(Job::Report(path)) => {
                         open_path(&path);
                         ("Report opened in your browser.".into(), false)
@@ -517,7 +484,7 @@ impl Dashboard {
                         (String::new(), false)
                     }
                     Ok(Job::Incidents(incidents)) => {
-                        self.populate_incidents(incidents);
+                        edit_view(|v| v.set_incidents(incidents));
                         crash.store(false, Ordering::Relaxed);
                         (String::new(), false)
                     }
@@ -527,12 +494,14 @@ impl Dashboard {
                     view.set_busy(false);
                     view.notice = notice;
                     view.error = error;
-                    for (label, preview) in view.previews.iter_mut().zip(&self.previews) {
-                        *label = preview
-                            .as_ref()
-                            .map(|plan| (plan.count(), cleanup::size(plan.bytes)));
+                    if error && matches!(view.scan, ScanState::Running(_) | ScanState::Removing) {
+                        view.scan = ScanState::Failed;
                     }
                 });
+                self.auto_remove_after_scan = false;
+                if remove {
+                    self.remove_preview(true);
+                }
             }
         }
         if self.job.is_none() {
@@ -550,6 +519,7 @@ impl Dashboard {
                 });
             }
         }
+        self.scheduled_scan(cfg);
         let visible = unsafe { IsWindowVisible(self.hwnd) != 0 && IsIconic(self.hwnd) == 0 };
         // Refresh periodically to pick up changes made in Task Manager.
         let autostart_status = if self.autostart_checked.elapsed() >= Duration::from_secs(2) {
@@ -560,7 +530,7 @@ impl Dashboard {
         } else {
             None
         };
-        let changed = VIEW.with(|view| {
+        let (layout, repaint, targets) = VIEW.with(|view| {
             let mut view = view.borrow_mut();
             let view = view.as_mut().unwrap();
             let hb = hb.lock().unwrap();
@@ -570,12 +540,13 @@ impl Dashboard {
             let updated = sample.map(|sample| sample.t);
             let preset = presets::current(&cfg);
             let status = autostart_status.unwrap_or(view.autostart);
-            let changed = view.sample_time != updated
-                || view.crash != crash
+            let fresh = visible && view.sample_time != updated;
+            let gpu = fresh && view.gpu_chart_available();
+            let layout = view.crash != crash
                 || view.autostart != status
                 || view.config != *cfg
                 || view.preset != preset;
-            if view.sample_time != updated && visible {
+            if fresh {
                 view.set_metrics(&hb);
             }
             view.crash = crash;
@@ -588,11 +559,201 @@ impl Dashboard {
                 }
             }
             view.preset = preset;
-            changed
+            let redraw_progress = visible
+                && view.page == Page::Cleanup
+                && view.scan.running()
+                && !view.motion_allowed();
+            (
+                layout || (fresh && gpu != view.gpu_chart_available()),
+                fresh || redraw_progress,
+                if fresh {
+                    view.frame_targets()
+                } else {
+                    (false, 0)
+                },
+            )
         });
-        if RESIZE.with(Cell::take) || (visible && changed) {
+        if RESIZE.with(Cell::take) || (visible && layout) {
             self.render();
+        } else if repaint {
+            // New readings change the canvas, not the native button geometry.
+            unsafe {
+                InvalidateRect(self.hwnd, null(), 0);
+                if targets != (false, 0) {
+                    motion::schedule(self.hwnd, targets);
+                }
+            }
         }
+    }
+
+    fn begin_scan(&mut self, options: cleanup::Options, scheduled: bool) {
+        if self.job.is_some() || options.count() == 0 {
+            return;
+        }
+        self.preview = None;
+        self.auto_remove_after_scan = scheduled && options.auto_remove;
+        let progress = std::sync::Arc::new(cleanup::Progress::default());
+        let shared = progress.clone();
+        edit_view(|v| v.scan = ScanState::Running(shared));
+        self.start(
+            if scheduled {
+                "Running scheduled scan…"
+            } else {
+                "Scanning selected locations…"
+            },
+            move || match cleanup::scan(options, &progress) {
+                Ok(result) => Ok(Job::Scanned(result)),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => Ok(Job::Canceled),
+                Err(e) => Err(e.to_string()),
+            },
+        );
+    }
+
+    fn remove_preview(&mut self, automatic: bool) {
+        if self.job.is_some() {
+            return;
+        }
+        let Some(preview) = self.preview.take() else {
+            return;
+        };
+        if !automatic {
+            let question=format!("Permanently delete {} files ({}) from the selected locations?\n\nFiles that have changed or are in use will be skipped. This cannot be undone.",preview.count(),cleanup::size(preview.summary.total()));
+            if !self.confirm(&question) {
+                self.preview = Some(preview);
+                return;
+            }
+        }
+        edit_view(|v| v.scan = ScanState::Removing);
+        self.start("Removing reviewed files…", move || {
+            Ok(Job::Removed(preview.remove()))
+        });
+    }
+
+    fn confirm(&self, question: &str) -> bool {
+        unsafe {
+            MessageBoxW(
+                self.hwnd,
+                wide(question).as_ptr(),
+                wide("PC Protector · Cleanup").as_ptr(),
+                MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+            ) == IDYES
+        }
+    }
+
+    fn scheduled_scan(&mut self, cfg: &Mutex<Config>) {
+        if self.job.is_some() || self.next_check > Instant::now() {
+            return;
+        }
+        self.next_check = Instant::now() + Duration::from_secs(30);
+        let launch = std::mem::take(&mut self.first_check);
+        let mut c = cfg.lock().unwrap();
+        let now = chrono::Utc::now().timestamp();
+        if !c.cleanup.due(now, launch) {
+            return;
+        }
+        // Claim the period before dispatch. A disk error must not trigger repeated scans.
+        if let Err(e) = c.update(false, |draft| draft.cleanup.last_scheduled = now) {
+            edit_view(|v| v.set_notice(Err(e), ""));
+            return;
+        }
+        let options = c.cleanup;
+        drop(c);
+        self.begin_scan(options, true);
+    }
+
+    fn cleanup_action(&mut self, b: Button, cfg: &Mutex<Config>) {
+        use Button::*;
+        if b == StartScan {
+            if self.job.is_some() {
+                edit_view(|v| {
+                    if let ScanState::Running(progress) = &v.scan {
+                        progress.cancel.store(true, Ordering::Relaxed);
+                    }
+                });
+            } else {
+                let options = cfg.lock().unwrap().cleanup;
+                self.begin_scan(options, false);
+            }
+            return;
+        }
+        if self.job.is_some() {
+            return;
+        }
+        if b == RemoveScan {
+            self.remove_preview(false);
+            return;
+        }
+        let before = cfg.lock().unwrap().cleanup;
+        let mut options = before;
+        let reset = if let Some(source) = view::LOCATIONS.iter().position(|key| *key == b) {
+            options.selected[source] = !options.selected[source];
+            true
+        } else if matches!(b, FileAge | ScanSchedule) {
+            let index = BUTTONS.iter().position(|key| *key == b).unwrap();
+            let (values, unit, old) = if b == FileAge {
+                (&cleanup::DAYS, " days", before.days)
+            } else {
+                (&[0, 1, 2, 3], "schedule", before.schedule as u64)
+            };
+            let value = match value_menu(self.hwnd, self.buttons[index], values, unit, old) {
+                Ok(Some(n)) if n != old => n,
+                Err(e) => {
+                    edit_view(|v| v.set_notice(Err(e), ""));
+                    return;
+                }
+                _ => return,
+            };
+            if b == FileAge {
+                options.days = value;
+            } else {
+                options.schedule = value as usize;
+                options.last_scheduled = chrono::Utc::now().timestamp();
+            }
+            b == FileAge
+        } else if b == AutoRemove {
+            if options.schedule == 0 || options.count() == 0 {
+                return;
+            }
+            if !before.auto_remove {
+                let names = cleanup::SOURCES
+                    .iter()
+                    .zip(options.selected)
+                    .filter_map(|(&name, selected)| selected.then_some(name))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if !self.confirm(&format!("Enable permanent removal after scheduled scans?\n\nSchedule · {}\nLocations · {names}\nFiles older than {} days\n\nScheduled scans will delete matching files without another prompt. Manual scans still require review.",cleanup::PERIODS[options.schedule],options.days)){return;}
+            }
+            options.auto_remove = !before.auto_remove;
+            false
+        } else {
+            return;
+        };
+        if b != AutoRemove {
+            options.auto_remove = false;
+        }
+        if options.count() == 0 {
+            options.schedule = 0;
+        }
+        let result = cfg.lock().unwrap().update(false, |c| c.cleanup = options);
+        if reset && result.is_ok() {
+            self.preview = None;
+        }
+        edit_view(|v| {
+            if result.is_ok() {
+                if reset {
+                    v.scan = ScanState::Ready;
+                }
+                v.switch_changed(b);
+            }
+            v.set_notice(
+                result,
+                if before.auto_remove && !options.auto_remove {
+                    "Automatic removal is off. Review the new settings before enabling it again."
+                } else {
+                    "Cleanup preferences saved."
+                },
+            );
+        });
     }
 
     fn action(
@@ -610,6 +771,22 @@ impl Dashboard {
             | Button::FiveMinutes
             | Button::AllTime => {
                 edit_view(|v| v.chart_action(button));
+                return;
+            }
+            Button::TopCpu | Button::TopRam => {
+                edit_view(|v| v.rank(button));
+                return;
+            }
+            Button::Repository => {
+                open_path(std::path::Path::new(env!("CARGO_PKG_REPOSITORY")));
+                return;
+            }
+            Button::Notices => {
+                let path = crate::state::data_dir().join("LICENSES.txt");
+                match std::fs::write(&path, include_str!("../LICENSES.txt")) {
+                    Ok(()) => open_path(&path),
+                    Err(e) => edit_view(|v| v.set_notice(Err(e), "")),
+                }
                 return;
             }
             Button::CustomProfile => {
@@ -655,40 +832,17 @@ impl Dashboard {
             });
             return;
         }
-        if let Some(scope) = button.scope() {
-            if self.job.is_some() {
-                return;
-            }
-            let index = scope_index(scope);
-            if let Some(preview) = self.previews[index].take().filter(|plan| plan.count() > 0) {
-                let prompt = format!(
-                    "Permanently delete {} files totaling {}?",
-                    preview.count(),
-                    cleanup::size(preview.bytes)
-                );
-                let answer = unsafe {
-                    MessageBoxW(
-                        self.hwnd,
-                        wide(&prompt).as_ptr(),
-                        wide("PC Protector · Cleanup").as_ptr(),
-                        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
-                    )
-                };
-                if answer != IDYES {
-                    self.previews[index] = Some(preview);
-                    return;
-                }
-                edit_view(|view| view.previews[index] = None);
-                self.start("Deleting files…", move || {
-                    Ok(Job::Removed(preview.remove()))
-                });
-            } else {
-                self.start("Scanning files…", move || {
-                    cleanup::scan(scope)
-                        .map(Job::Scanned)
-                        .map_err(|e| e.to_string())
-                });
-            }
+        if view::LOCATIONS.contains(&button)
+            || matches!(
+                button,
+                Button::FileAge
+                    | Button::AutoRemove
+                    | Button::StartScan
+                    | Button::RemoveScan
+                    | Button::ScanSchedule
+            )
+        {
+            self.cleanup_action(button, cfg);
             return;
         }
         match button {
@@ -806,6 +960,19 @@ impl Dashboard {
                 Some(incident) => self.show_incident(incident),
                 None => self.open_history(),
             },
+            Button::Older | Button::Newer | Button::NextCause => {
+                edit_view(|v| v.change_incident(button))
+            }
+            Button::IncidentReport => {
+                if let Some(item) = VIEW.with(|v| v.borrow().as_ref()?.selected_incident().cloned())
+                {
+                    self.start("Preparing incident report…", move || {
+                        report::incident_report(&item)
+                            .map(Job::Report)
+                            .map_err(|e| e.to_string())
+                    });
+                }
+            }
             Button::RefreshHistory => self.refresh_incidents = true,
             Button::ExportHistory => self.start("Saving HTML report…", || {
                 startup::history().map(|(path, _)| Job::Saved(path))
@@ -815,53 +982,6 @@ impl Dashboard {
             Button::Quit => unsafe { PostQuitMessage(0) },
             _ => {}
         }
-    }
-
-    fn populate_incidents(&mut self, mut incidents: Vec<IncidentSummary>) {
-        let current = unsafe { SendMessageW(self.list, LB_GETCURSEL, 0, 0) };
-        let selected = self
-            .incidents
-            .get(current as usize)
-            .map(|incident| incident.id);
-        if let Some(previous) = self.incidents.get(current as usize) {
-            if !incidents.iter().any(|incident| incident.id == previous.id) {
-                incidents.push(previous.clone());
-            }
-        }
-        self.incidents = incidents;
-        let index = selected
-            .and_then(|selected| {
-                self.incidents
-                    .iter()
-                    .position(|incident| incident.id == selected)
-            })
-            .unwrap_or(0);
-        unsafe {
-            let visible = GetWindowLongPtrW(self.list, GWL_STYLE) as u32 & WS_VISIBLE != 0;
-            if visible {
-                SendMessageW(self.list, WM_SETREDRAW, 0, 0);
-            }
-            SendMessageW(self.list, LB_RESETCONTENT, 0, 0);
-            for incident in &self.incidents {
-                let row = format!("{} · {}", report::fmt_time(incident.when), incident.title);
-                SendMessageW(self.list, LB_ADDSTRING, 0, wide(&row).as_ptr() as LPARAM);
-            }
-            SendMessageW(self.list, LB_SETCURSEL, index, 0);
-            if visible {
-                SendMessageW(self.list, WM_SETREDRAW, 1, 0);
-            }
-            InvalidateRect(self.list, null(), 1);
-        }
-        self.select_incident();
-    }
-
-    fn select_incident(&self) {
-        let current = unsafe { SendMessageW(self.list, LB_GETCURSEL, 0, 0) };
-        let detail = self.incidents.get(current as usize).map_or_else(
-            || "No crashes recorded in the past 30 days.".into(),
-            |incident| incident.details.replace('\n', "\r\n"),
-        );
-        unsafe { SetWindowTextW(self.details, wide(&detail).as_ptr()) };
     }
 
     fn start(&mut self, notice: &str, task: impl FnOnce() -> Result<Job, String> + Send + 'static) {
@@ -896,47 +1016,11 @@ impl Dashboard {
                     }
                 }
             });
-            let (buttons, history, dpi, motion) = VIEW.with(|view| {
+            let (buttons, motion) = VIEW.with(|view| {
                 let view = view.borrow();
                 let view = view.as_ref().unwrap();
-                (
-                    view.buttons(client),
-                    view.history_layout(client),
-                    view.dpi,
-                    view.frame_targets(),
-                )
+                (view.buttons(client), view.frame_targets())
             });
-            if history.is_some() && self.font_dpi != dpi {
-                let font = view::font(dpi, 14, 400);
-                if !font.is_null() {
-                    for control in [self.list, self.details] {
-                        SendMessageW(control, WM_SETFONT, font as usize, 1);
-                    }
-                    if !self.control_font.is_null() {
-                        DeleteObject(self.control_font);
-                    }
-                    self.control_font = font;
-                    self.font_dpi = dpi;
-                }
-            }
-            for (index, control) in [self.list, self.details].into_iter().enumerate() {
-                if let Some(areas) = history {
-                    let rect = areas[index];
-                    MoveWindow(
-                        control,
-                        rect.left,
-                        rect.top,
-                        rect.right - rect.left,
-                        rect.bottom - rect.top,
-                        1,
-                    );
-                    if GetWindowLongPtrW(control, GWL_STYLE) as u32 & WS_VISIBLE == 0 {
-                        ShowWindow(control, SW_SHOWNA);
-                    }
-                } else if GetWindowLongPtrW(control, GWL_STYLE) as u32 & WS_VISIBLE != 0 {
-                    ShowWindow(control, SW_HIDE);
-                }
-            }
             for (hwnd, placement) in self.buttons.iter().zip(buttons) {
                 if let Some((rect, label, enabled)) = placement {
                     MoveWindow(
@@ -975,18 +1059,8 @@ impl Drop for Dashboard {
         unsafe {
             motion::pause(self.hwnd);
             DestroyWindow(self.hwnd);
-            if !self.control_font.is_null() {
-                DeleteObject(self.control_font);
-            }
         }
         VIEW.with(|view| view.replace(None));
-    }
-}
-
-fn scope_index(scope: Scope) -> usize {
-    match scope {
-        Scope::Temp => 0,
-        Scope::Browser => 1,
     }
 }
 
@@ -1038,9 +1112,18 @@ unsafe extern "system" fn window_proc(
                 Some((lparam as i16 as i32, (lparam >> 16) as i16 as i32))
             };
             let changed = VIEW.with(|v| {
-                v.borrow_mut()
-                    .as_mut()
-                    .is_some_and(|v| v.chart_pointer(client, position, message == WM_LBUTTONDOWN))
+                v.borrow_mut().as_mut().is_some_and(|v| {
+                    if v.page == Page::Incidents {
+                        let clicked = message == WM_LBUTTONDOWN;
+                        let changed = v.incident_pointer(client, position, clicked);
+                        if changed && clicked {
+                            RESIZE.with(|flag| flag.set(true));
+                        }
+                        changed
+                    } else {
+                        v.chart_pointer(client, position, message == WM_LBUTTONDOWN)
+                    }
+                })
             });
             if changed {
                 InvalidateRect(hwnd, null(), 0);
@@ -1114,18 +1197,7 @@ unsafe extern "system" fn window_proc(
                 CLICK.with(|last| last.set(Some(*button)));
             }
         }
-        WM_COMMAND
-            if wparam as u16 as usize == HISTORY_LIST && wparam >> 16 == LBN_SELCHANGE as usize =>
-        {
-            SELECTED.with(|changed| changed.set(true));
-        }
         WM_TIMER if wparam == MOTION_TIMER => motion::tick(hwnd),
-        WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX if matches!(GetDlgCtrlID(lparam as HWND), id if id == HISTORY_DETAIL as i32 || id == HISTORY_LIST as i32) =>
-        {
-            SetTextColor(wparam as HDC, view::INK);
-            SetBkColor(wparam as HDC, view::CARD);
-            return control_brush() as LRESULT;
-        }
         WM_ERASEBKGND => return 1,
         WM_PAINT => {
             let mut paint: PAINTSTRUCT = std::mem::zeroed();
@@ -1154,38 +1226,4 @@ unsafe extern "system" fn window_proc(
         _ => return DefWindowProcW(hwnd, message, wparam, lparam),
     }
     0
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn summary(id: u64, title: &str) -> IncidentSummary {
-        IncidentSummary {
-            id,
-            when: chrono::Utc::now(),
-            title: title.into(),
-            details: format!("{title}\nEvent details."),
-        }
-    }
-
-    #[test]
-    fn native_history_loads_the_selected_details_and_preserves_selection_on_refresh() {
-        let mut dashboard = Dashboard::new().unwrap();
-        dashboard.populate_incidents(vec![summary(2, "Newer"), summary(1, "Older")]);
-        unsafe { SendMessageW(dashboard.list, LB_SETCURSEL, 1, 0) };
-        dashboard.select_incident();
-        let details = || unsafe {
-            let mut buffer = [0; 128];
-            let length =
-                GetWindowTextW(dashboard.details, buffer.as_mut_ptr(), buffer.len() as i32);
-            String::from_utf16_lossy(&buffer[..length as usize])
-        };
-        assert_eq!(details(), "Older\r\nEvent details.");
-        dashboard.populate_incidents(vec![summary(1, "Older"), summary(2, "Newer")]);
-        assert_eq!(
-            unsafe { SendMessageW(dashboard.list, LB_GETCURSEL, 0, 0) },
-            0
-        );
-    }
 }

@@ -171,21 +171,40 @@ impl Heartbeat {
     /// Compact the history for disk storage.
     pub fn for_disk(&self) -> Heartbeat {
         let skip = self.samples.len().saturating_sub(DISK_SAMPLES);
-        let mut copy = Heartbeat {
+        let detailed_from = self.samples.len().saturating_sub(DISK_DETAILED);
+        Heartbeat {
             version: self.version.clone(),
             session_start: self.session_start,
             last_update: self.last_update,
             clean_exit: self.clean_exit,
-            samples: self.samples.iter().skip(skip).cloned().collect(),
+            samples: self
+                .samples
+                .iter()
+                .enumerate()
+                .skip(skip)
+                .map(|(i, s)| {
+                    if i >= detailed_from {
+                        return s.clone();
+                    }
+                    // Older samples need only the leading CPU process. Avoid allocating
+                    // full process lists and cloning names just to discard them.
+                    Sample {
+                        t: s.t,
+                        cpu_pct: s.cpu_pct,
+                        ram_used_mb: s.ram_used_mb,
+                        ram_total_mb: s.ram_total_mb,
+                        cpu_temp_c: s.cpu_temp_c,
+                        gpu: s.gpu.clone(),
+                        on_battery: s.on_battery,
+                        battery_pct: s.battery_pct,
+                        top_cpu: s.top_cpu.first().cloned().into_iter().collect(),
+                        top_ram: Vec::new(),
+                    }
+                })
+                .collect(),
             warnings: self.warnings.clone(),
             capacity: self.capacity,
-        };
-        let detailed_from = copy.samples.len().saturating_sub(DISK_DETAILED);
-        for s in copy.samples.iter_mut().take(detailed_from) {
-            s.top_cpu.truncate(1);
-            s.top_ram.clear();
         }
-        copy
     }
 
     pub fn push_warning(&mut self, text: String) {
@@ -214,7 +233,19 @@ pub struct IncidentSummary {
     pub id: u64,
     pub when: DateTime<Utc>,
     pub title: String,
+    // Older versions saved only formatted text. Keep it for offline exports.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub details: String,
+    #[serde(default)]
+    pub kind: Option<crate::diagnose::CrashKind>,
+    #[serde(default)]
+    pub restart_only: bool,
+    #[serde(default)]
+    pub hardware_events: usize,
+    #[serde(default)]
+    pub analysis: Option<crate::diagnose::Analysis>,
+    #[serde(default)]
+    pub reading: Option<Sample>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -230,14 +261,19 @@ pub struct Seen {
     pub last_report: Option<PathBuf>,
     #[serde(default)]
     pub last_incident: Option<IncidentSummary>,
+    #[serde(default)]
+    pub snapshots: Vec<IncidentSummary>,
 }
 
 impl Seen {
     pub fn load() -> Self {
         let mut seen: Seen = load_json(&seen_path()).unwrap_or_default();
+        let cutoff = Utc::now() - chrono::Duration::days(30);
+        seen.snapshots.retain(|s| s.when >= cutoff);
         if seen.language != "en" {
             // Previous releases cached localized text. Rebuild it from events on demand.
             seen.last_incident = None;
+            seen.snapshots.clear();
             seen.language = "en".into();
         }
         seen
@@ -289,6 +325,7 @@ pub struct Config {
     pub open_crash_details: bool,
     pub animations: bool,
     pub custom: Option<CustomProfile>,
+    pub cleanup: crate::cleanup::Options,
 }
 
 impl Default for Config {
@@ -307,6 +344,7 @@ impl Default for Config {
             open_crash_details: true,
             animations: true,
             custom: None,
+            cleanup: Default::default(),
         }
     }
 }
@@ -356,6 +394,7 @@ impl Config {
         if let Some(preset) = crate::presets::current(&c) {
             c.preset = preset.id().to_owned();
         }
+        c.cleanup.normalize();
         let _ = c.save();
         c
     }

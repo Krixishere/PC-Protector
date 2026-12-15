@@ -2,6 +2,11 @@
 //! Layout uses logical pixels at 96 DPI, scaled to the current monitor.
 
 mod chart;
+mod clean;
+mod home;
+mod incidents;
+mod shell;
+pub use clean::{ScanState, LOCATIONS};
 mod icons;
 use chart::{History, LINES, RANGES};
 #[cfg(test)]
@@ -10,7 +15,7 @@ mod tests;
 use super::gfx;
 use super::specs::Spec;
 use crate::autostart::Status as AutoStatus;
-use crate::cleanup::Scope;
+use crate::cleanup;
 use crate::presets::{self, Preset};
 use crate::state::{Config, Heartbeat};
 use crate::winutil::wide;
@@ -26,30 +31,28 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 pub const MIN_WIDTH: i32 = 940;
-pub const MIN_HEIGHT: i32 = 640;
-pub const START_WIDTH: i32 = 1120;
-pub const START_HEIGHT: i32 = 740;
-const SIDEBAR: i32 = 218;
-
-pub const BG: u32 = rgb(11, 13, 17);
-pub const SIDEBAR_BG: u32 = rgb(15, 17, 22);
-pub const CARD: u32 = rgb(21, 24, 31);
-const CARD_HI: u32 = rgb(34, 39, 50);
-const BORDER: u32 = rgb(42, 47, 57);
-pub const INK: u32 = rgb(242, 245, 251);
-const MUTED: u32 = rgb(166, 176, 194);
-const FAINT: u32 = rgb(133, 144, 164);
-const ACCENT: u32 = rgb(64, 135, 255);
-const ACCENT_DEEP: u32 = rgb(44, 95, 232);
-const BLUE: u32 = rgb(92, 162, 255);
-const VIOLET: u32 = rgb(179, 142, 255);
-const MINT: u32 = rgb(53, 216, 190);
-const ACCENT2: u32 = rgb(83, 190, 255);
-const ACCENT_SOFT: u32 = rgb(24, 41, 69);
-const ACCENT_TEXT: u32 = rgb(118, 178, 255);
-const GREEN: u32 = rgb(70, 213, 154);
-const ORANGE: u32 = rgb(251, 187, 86);
-const RED: u32 = rgb(254, 119, 128);
+pub const MIN_HEIGHT: i32 = 660;
+pub const START_WIDTH: i32 = 1160;
+pub const START_HEIGHT: i32 = 774;
+pub const BG: u32 = rgb(10, 14, 18);
+pub const SIDEBAR_BG: u32 = rgb(14, 19, 24);
+pub const CARD: u32 = rgb(20, 26, 32);
+const CARD_HI: u32 = rgb(34, 43, 51);
+const BORDER: u32 = rgb(40, 50, 59);
+pub const INK: u32 = rgb(239, 245, 248);
+const MUTED: u32 = rgb(160, 175, 187);
+const FAINT: u32 = rgb(128, 147, 162);
+const ACCENT: u32 = rgb(107, 244, 207);
+const ACCENT_DEEP: u32 = rgb(51, 209, 187);
+const MINT: u32 = rgb(89, 233, 200);
+const BLUE: u32 = rgb(106, 174, 255);
+const VIOLET: u32 = rgb(180, 155, 255);
+const ACCENT2: u32 = rgb(81, 199, 217);
+const ACCENT_SOFT: u32 = rgb(24, 56, 54);
+const ACCENT_TEXT: u32 = MINT;
+const GREEN: u32 = rgb(78, 225, 171);
+const ORANGE: u32 = rgb(255, 185, 101);
+const RED: u32 = rgb(255, 127, 136);
 
 thread_local! {
     static BRAND: std::cell::RefCell<(i32,HICON)> = const { std::cell::RefCell::new((0,null_mut())) };
@@ -64,6 +67,7 @@ pub enum Page {
     Diagnostics,
     Specs,
     Incidents,
+    Credits,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -78,7 +82,20 @@ pub enum Button {
     CleanRam,
     FullRam,
     Temp,
-    Browser,
+    Chrome,
+    Edge,
+    Brave,
+    Firefox,
+    StartScan,
+    RemoveScan,
+    ScanSchedule,
+    FileAge,
+    AutoRemove,
+    Repository,
+    Notices,
+    Credits,
+    TopCpu,
+    TopRam,
     Autostart,
     AutoRam,
     GeneralTab,
@@ -101,6 +118,10 @@ pub enum Button {
     Quit,
     RefreshHistory,
     ExportHistory,
+    Newer,
+    Older,
+    NextCause,
+    IncidentReport,
     Back,
     PresetGame,
     PresetBalanced,
@@ -118,7 +139,7 @@ pub enum Button {
 }
 
 use Button::*;
-pub const BUTTONS: [Button; 47] = [
+pub const BUTTONS: [Button; 64] = [
     Overview,
     Presets,
     Cleanup,
@@ -129,7 +150,20 @@ pub const BUTTONS: [Button; 47] = [
     CleanRam,
     FullRam,
     Temp,
-    Browser,
+    Chrome,
+    Edge,
+    Brave,
+    Firefox,
+    StartScan,
+    RemoveScan,
+    ScanSchedule,
+    FileAge,
+    AutoRemove,
+    Repository,
+    Notices,
+    Credits,
+    TopCpu,
+    TopRam,
     Autostart,
     AutoRam,
     GeneralTab,
@@ -152,6 +186,10 @@ pub const BUTTONS: [Button; 47] = [
     Quit,
     RefreshHistory,
     ExportHistory,
+    Newer,
+    Older,
+    NextCause,
+    IncidentReport,
     Back,
     PresetGame,
     PresetBalanced,
@@ -170,8 +208,8 @@ pub const BUTTONS: [Button; 47] = [
 
 const NAV: [Button; 6] = [Overview, Presets, Cleanup, Specs, Diagnostics, Settings];
 const SETTINGS_TABS: [Button; 3] = [GeneralTab, MonitorTab, AlertsTab];
-const SETTINGS_TOP: i32 = 156;
-const SETTINGS_STEP: i32 = 92;
+const SETTINGS_TOP: i32 = 158;
+const SETTINGS_STEP: i32 = 98;
 
 fn settings_buttons(tab: Button) -> [Button; 4] {
     match tab {
@@ -202,8 +240,21 @@ impl Button {
             Optimize => "Optimize RAM",
             CleanRam => "Clean RAM",
             FullRam => "Deep clean",
-            Temp => "Scan files",
-            Browser => "Scan cache",
+            Temp => "Windows temporary files",
+            Chrome => "Chrome cache",
+            Edge => "Edge cache",
+            Brave => "Brave cache",
+            Firefox => "Firefox cache",
+            StartScan => "Start scan",
+            RemoveScan => "Remove files",
+            FileAge => "File age",
+            ScanSchedule => "Automatic scans",
+            AutoRemove => "Auto-remove files",
+            Credits => "Credits",
+            Repository => "View on GitHub",
+            Notices => "View licenses",
+            TopCpu => "CPU",
+            TopRam => "RAM",
             Autostart => "Startup",
             AutoRam => "Auto optimization",
             GeneralTab => "General",
@@ -220,6 +271,10 @@ impl Button {
             Quit => "Quit PC Protector",
             RefreshHistory => "Refresh",
             ExportHistory => "Export HTML",
+            Newer => "Newer",
+            Older => "Older",
+            NextCause => "Next cause",
+            IncidentReport => "Full report",
             Back => "Back",
             PresetGame | PresetBalanced | PresetQuiet | PresetHunter => "Apply profile",
         }
@@ -231,16 +286,9 @@ impl Button {
             Presets => Some(Page::Presets),
             Cleanup => Some(Page::Cleanup),
             Settings => Some(Page::Settings),
+            Credits => Some(Page::Credits),
             Diagnostics => Some(Page::Diagnostics),
             Specs => Some(Page::Specs),
-            _ => None,
-        }
-    }
-
-    pub fn scope(self) -> Option<Scope> {
-        match self {
-            Temp => Some(Scope::Temp),
-            Browser => Some(Scope::Browser),
             _ => None,
         }
     }
@@ -263,17 +311,18 @@ impl Button {
             Diagnostics => Some(Icon::Pulse),
             Settings => Some(Icon::Sliders),
             Specs => Some(Icon::Screen),
+            Credits => Some(Icon::Heart),
             _ => None,
         }
     }
 
     /// Match the surface under the corners of each rounded button.
     pub fn surface(self) -> u32 {
-        if self.page().is_some() || self == ProfileLink {
+        if NAV.contains(&self) {
             SIDEBAR_BG
         } else if matches!(
             self,
-            Back | RefreshHistory | ExportHistory | Quit | Optimize
+            Back | RefreshHistory | ExportHistory | Quit | Optimize | ProfileLink | Credits
         ) || SETTINGS_TABS.contains(&self)
         {
             BG
@@ -315,7 +364,11 @@ pub struct View {
     pub crash: bool,
     pub preset: Option<Preset>,
     pub hunter_recommended: bool,
-    pub previews: [Option<(usize, String)>; 2],
+    pub scan: ScanState,
+    top: [Vec<crate::state::ProcInfo>; 2],
+    sort: Button,
+    rank_start: Option<Instant>,
+    previous_page: Page,
     pub sample_time: Option<DateTime<Utc>>,
     pub specs: Option<Vec<Spec>>,
     ram: Option<(f32, f32, f32)>,
@@ -324,6 +377,7 @@ pub struct View {
     gpu_name: Option<String>,
     gpu_power: Option<f32>,
     threads: usize,
+    incidents: incidents::Timeline,
     history: History,
     warning: Option<String>,
     motion_enabled: bool,
@@ -332,11 +386,11 @@ pub struct View {
     meters: [Meter; 3],
 }
 
-const PAGE_MOTION: Duration = Duration::from_millis(210);
-const STAGGER: Duration = Duration::from_millis(14);
-const PAGE_TOTAL: Duration = Duration::from_millis(210 + 14 * 6);
-const METER_MOTION: Duration = Duration::from_millis(430);
-const SWITCH_MOTION: Duration = Duration::from_millis(160);
+const PAGE_MOTION: Duration = Duration::from_millis(245);
+const STAGGER: Duration = Duration::from_millis(18);
+const PAGE_TOTAL: Duration = Duration::from_millis(245 + 18 * 6);
+const METER_MOTION: Duration = Duration::from_millis(360);
+const SWITCH_MOTION: Duration = Duration::from_millis(215);
 
 struct Meter {
     from: f32,
@@ -374,7 +428,7 @@ impl View {
     pub fn new(dpi: u32) -> Self {
         let mut view = Self {
             page: Page::Overview,
-            dpi: dpi.max(96),
+            dpi: dpi.max(72),
             busy: false,
             error: false,
             notice: String::new(),
@@ -386,7 +440,11 @@ impl View {
             crash: false,
             preset: None,
             hunter_recommended: false,
-            previews: [None, None],
+            scan: ScanState::default(),
+            top: Default::default(),
+            sort: TopRam,
+            rank_start: None,
+            previous_page: Page::Overview,
             sample_time: None,
             specs: None,
             ram: None,
@@ -394,6 +452,7 @@ impl View {
             gpu: None,
             gpu_name: None,
             gpu_power: None,
+            incidents: Default::default(),
             history: History::default(),
             threads: std::thread::available_parallelism().map_or(1, usize::from),
             warning: None,
@@ -425,6 +484,7 @@ impl View {
 
     pub fn navigate(&mut self, page: Page) {
         if self.page != page {
+            self.previous_page = self.page;
             self.page = page;
             self.history.reset_pointer();
             self.changed_tab = None;
@@ -474,7 +534,13 @@ impl View {
             && self.changed_tab.is_some_and(|t| t.elapsed() < PAGE_MOTION);
         let meters = self.page == Page::Overview
             && (self.meters[0].changed.elapsed() < METER_MOTION || self.history.animating());
-        let content = entering || changing_tab || self.busy || meters;
+        let content = (self.page == Page::Incidents && self.incidents.animating())
+            || entering
+            || changing_tab
+            || self.busy
+            || meters
+            || (self.page == Page::Overview
+                && self.rank_start.is_some_and(|t| t.elapsed() < PAGE_MOTION));
         let mut buttons = 0;
         if entering || changing_tab || self.switch_animating() {
             for (i, &b) in BUTTONS.iter().enumerate() {
@@ -493,6 +559,10 @@ impl View {
     #[cfg(test)]
     pub fn in_motion(&self) -> bool {
         self.frame_targets() != (false, 0)
+    }
+
+    pub fn gpu_chart_available(&self) -> bool {
+        self.history.has_gpu()
     }
 
     pub fn set_metrics(&mut self, hb: &Heartbeat) {
@@ -519,6 +589,8 @@ impl View {
                     changed: Instant::now(),
                 };
             }
+            self.top[0].clone_from(&sample.top_cpu);
+            self.top[1].clone_from(&sample.top_ram);
             self.history.update(hb);
         }
         self.warning = hb
@@ -547,7 +619,11 @@ impl View {
     }
 
     fn switch_state(&self, button: Button) -> Option<bool> {
+        if let Some(i) = LOCATIONS.iter().position(|&b| b == button) {
+            return Some(self.config.cleanup.selected[i]);
+        }
         match button {
+            AutoRemove => Some(self.config.cleanup.auto_remove),
             Autostart if matches!(self.autostart, AutoStatus::On | AutoStatus::Off) => {
                 Some(self.autostart == AutoStatus::On)
             }
@@ -570,17 +646,15 @@ impl View {
             };
         }
         match button {
-            Temp | Browser => {
-                let i = usize::from(button == Browser);
-                if self.previews[i]
-                    .as_ref()
-                    .is_some_and(|(count, _)| *count > 0)
-                {
-                    "Delete files"
-                } else {
-                    button.label()
-                }
-            }
+            StartScan if self.scan.running() => "Cancel",
+            StartScan if matches!(self.scan, ScanState::Done(..)) => "Scan again",
+            FileAge => match self.config.cleanup.days {
+                7 => "7 days",
+                14 => "14 days",
+                30 => "30 days",
+                _ => "2 days",
+            },
+            ScanSchedule => cleanup::PERIODS[self.config.cleanup.schedule],
             Autostart => match self.autostart {
                 AutoStatus::On => "Disable startup",
                 AutoStatus::Off => "Enable startup",
@@ -613,47 +687,47 @@ impl View {
 
     fn content(&self, client: RECT) -> (i32, i32) {
         let width = client.right * 96 / self.dpi as i32;
-        let margin = ((width - SIDEBAR - 1240) / 2).max(30);
-        (SIDEBAR + margin, width - margin)
+        let margin = ((width - 1312) / 2).max(if width < 1050 { 24 } else { 34 });
+        (margin, width - margin)
     }
 
     fn preset_cell(&self, client: RECT, index: usize) -> RECT {
         let (left, right) = self.content(client);
         let w = (right - left - 14) / 2;
         let x = left + (index as i32 % 2) * (w + 14);
-        let y = 112 + (index as i32 / 2) * 176;
-        rect(x, y, x + w, y + 162)
+        let y = 148 + (index as i32 / 2) * 184;
+        rect(x, y, x + w, y + 170)
     }
 
     fn health_rect(&self, client: RECT, right: i32) -> RECT {
         let h = client.bottom * 96 / self.dpi as i32;
-        rect(right - 158, h - 109, right - 18, h - 73)
+        rect(right - 161, h - 97, right - 16, h - 63)
     }
 
     pub fn buttons(&self, client: RECT) -> [Placement; BUTTONS.len()] {
         let (left, right) = self.content(client);
         BUTTONS.map(|button| {
-            let position = if let Some(i) = NAV.iter().position(|b| *b == button) {
-                let y = 136 + i as i32 * 48 + if i >= 3 { 48 } else { 0 };
-                Some(rect(14, y, SIDEBAR - 14, y + 42))
+            let position = if NAV.contains(&button) {
+                Some(self.nav_bounds(client, button))
+            } else if button == Credits {
+                let h = client.bottom * 96 / self.dpi as i32;
+                Some(rect(right - 88, h - 38, right, h - 7))
             } else if let Some(p) = button.preset() {
                 (self.page == Page::Presets).then(|| {
                     let index = presets::ALL.iter().position(|x| *x == p).unwrap_or(0);
                     let cell = self.preset_cell(client, index);
                     rect(
                         cell.right - 146,
-                        cell.top + 122,
+                        cell.top + 126,
                         cell.right - 16,
-                        cell.top + 152,
+                        cell.top + 158,
                     )
                 })
             } else {
                 match (button, self.page) {
-                    (ProfileLink, _) => {
-                        let h = client.bottom * 96 / self.dpi as i32;
-                        Some(rect(14, h - 142, SIDEBAR - 14, h - 75))
-                    }
-                    (Optimize, Page::Overview) => Some(rect(right - 160, 29, right, 69)),
+                    (ProfileLink, Page::Overview) => Some(rect(right - 326, 88, right - 171, 128)),
+                    (Optimize, Page::Overview) => Some(rect(right - 158, 88, right, 128)),
+                    (TopCpu | TopRam, Page::Overview) => Some(self.rank_rect(client, button)),
                     (LastReport, Page::Overview) if self.crash => {
                         Some(self.health_rect(client, right))
                     }
@@ -661,17 +735,21 @@ impl View {
                         Some(self.health_rect(client, right))
                     }
                     (b, Page::Overview) => self.chart_button(b, client),
-                    (CustomProfile, Page::Presets) => Some(rect(right - 146, 494, right - 16, 528)),
-                    (Temp, Page::Cleanup) => Some(rect(right - 170, 144, right - 18, 180)),
-                    (Browser, Page::Cleanup) => Some(rect(right - 170, 256, right - 18, 292)),
-                    (CleanRam, Page::Cleanup) => Some(rect(right - 330, 368, right - 178, 404)),
-                    (FullRam, Page::Cleanup) => Some(rect(right - 170, 368, right - 18, 404)),
-                    (Quit, Page::Settings) => Some(rect(right - 162, 34, right, 70)),
+                    (CustomProfile, Page::Presets) => Some(rect(right - 148, 537, right - 18, 571)),
+                    (_, Page::Cleanup) => self.clean_button(client, button),
+                    (Repository, Page::Credits) => Some(rect(right - 185, 213, right - 24, 253)),
+                    (Notices, Page::Credits) => Some(rect(right - 185, 516, right - 24, 554)),
+                    (Quit, Page::Settings) => Some(rect(right - 162, 90, right, 126)),
                     (_, Page::Settings) => {
                         let group = settings_buttons(self.settings_tab);
                         if let Some(i) = SETTINGS_TABS.iter().position(|&b| b == button) {
-                            let x = left + i as i32 * 128;
-                            Some(rect(x, 104, x + 120, 138))
+                            let x = left;
+                            Some(rect(
+                                x,
+                                SETTINGS_TOP + i as i32 * 48,
+                                x + 191,
+                                SETTINGS_TOP + 40 + i as i32 * 48,
+                            ))
                         } else {
                             group.iter().position(|&b| b == button).map(|i| {
                                 let y = SETTINGS_TOP + i as i32 * SETTINGS_STEP + 23;
@@ -684,26 +762,35 @@ impl View {
                             })
                         }
                     }
-                    (StatusReport, Page::Diagnostics) => {
-                        Some(rect(right - 170, 136, right - 18, 172))
+                    (StatusReport | LastReport | History | Reports, Page::Diagnostics) => {
+                        let i = [StatusReport, LastReport, History, Reports]
+                            .iter()
+                            .position(|&b| button == b)
+                            .unwrap();
+                        let cell = self.diagnostic_cell(left, right, i);
+                        Some(rect(
+                            cell.left + 20,
+                            cell.bottom - 55,
+                            cell.left + 166,
+                            cell.bottom - 19,
+                        ))
                     }
-                    (LastReport, Page::Diagnostics) => {
-                        Some(rect(right - 170, 230, right - 18, 266))
-                    }
-                    (History, Page::Diagnostics) => Some(rect(right - 170, 324, right - 18, 360)),
-                    (Reports, Page::Diagnostics) => Some(rect(right - 170, 418, right - 18, 454)),
-                    (Back, Page::Incidents) => Some(rect(left, 102, left + 96, 136)),
-                    (ExportHistory, Page::Incidents) => {
-                        Some(rect(right - 248, 102, right - 112, 136))
-                    }
-                    (RefreshHistory, Page::Incidents) => Some(rect(right - 104, 102, right, 136)),
+                    (_, Page::Incidents) => self.incident_button(client, button),
                     _ => None,
                 }
             };
             position.map(|pos| {
                 let enabled = (!self.busy
                     || button.page().is_some()
-                    || matches!(button, Autostart | AutoRam | Back))
+                    || matches!(
+                        button,
+                        Autostart | AutoRam | Back | ProfileLink | TopCpu | TopRam
+                    )
+                    || (button == StartScan && self.scan.running()))
+                    && (self.page != Page::Incidents || self.incident_enabled(button))
+                    && (button != StartScan || self.config.cleanup.count() > 0)
+                    && (button != AutoRemove || self.config.cleanup.schedule != 0)
+                    && (button != ScanSchedule || self.config.cleanup.count() > 0)
                     && !(button.preset().is_some() && button.preset() == self.preset);
                 (
                     scale_rect(pos, self.dpi),
@@ -714,31 +801,11 @@ impl View {
         })
     }
 
-    fn history_areas(&self, client: RECT) -> [RECT; 2] {
-        let (left, right) = self.content(client);
-        let split = left + (right - left) * 40 / 100;
-        let bottom = client.bottom * 96 / self.dpi as i32 - 64;
-        [
-            rect(left, 148, split - 7, bottom),
-            rect(split + 7, 148, right, bottom),
-        ]
-    }
-
-    pub fn history_layout(&self, client: RECT) -> Option<[RECT; 2]> {
-        (self.page == Page::Incidents).then(|| {
-            self.history_areas(client).map(|b| {
-                scale_rect(
-                    rect(b.left + 14, b.top + 52, b.right - 14, b.bottom - 14),
-                    self.dpi,
-                )
-            })
-        })
-    }
-
     fn primary(&self, button: Button) -> bool {
         button == self.settings_tab
             || matches!(button, Optimize | StatusReport | LastReport)
-            || (matches!(button, Temp | Browser) && self.label(button) == "Delete files")
+            || (button == StartScan && !self.scan.running() && !self.scan.has_results())
+            || matches!(button, RemoveScan | Repository)
             || (button == Autostart && self.autostart != AutoStatus::On)
     }
 
@@ -762,40 +829,11 @@ impl View {
             self.paint_chart_button(dc, area, button, if disabled { 0. } else { hover }, focus);
             return;
         }
-        if button == ProfileLink {
-            let c = Canvas {
-                dc,
-                dpi: self.dpi,
-                oy: 0,
-                fade: 1.,
-            };
-            c.boxed(
-                rect(0, 0, SIDEBAR - 28, 67),
-                12,
-                blend(CARD, CARD_HI, hover),
-                Some(if focus { BLUE } else { BORDER }),
-            );
-            let icon = self.preset.map_or(Icon::Tune, preset_icon);
-            let col = self.preset.map_or(VIOLET, |p| {
-                if p == Preset::Balanced {
-                    BLUE
-                } else {
-                    preset_colors(p).0
-                }
-            });
-            c.boxed(rect(12, 16, 46, 50), 9, blend(CARD, col, 0.12), None);
-            c.icon(icon, 19, 23, 20, col);
-            c.text(rect(58, 11, 166, 32), "Active profile", 12, 400, MUTED);
-            c.text(
-                rect(58, 31, 168, 55),
-                self.preset.map_or("Custom", |p| p.name()),
-                14,
-                600,
-                INK,
-            );
-            c.icon(Icon::Chevron, 160, 25, 17, blend(MUTED, INK, hover));
+        if matches!(button, ProfileLink | TopCpu | TopRam | Credits) {
+            self.special_button(item, button, hover);
             return;
         }
+
         if let Some(on) = self.switch_state(button) {
             let t = match self.changed_switch {
                 Some((b, start)) if b == button && self.motion_enabled => {
@@ -806,7 +844,11 @@ impl View {
             let offset = if on { t } else { 1.0 - t };
             let cy = y + h * 0.5;
             let left = x + w - self.f(49);
-            let color = blend(rgb(67, 76, 96), ACCENT, offset);
+            let color = if disabled {
+                BORDER
+            } else {
+                blend(rgb(61, 74, 87), ACCENT_DEEP, offset)
+            };
             gfx::round_rect(
                 dc,
                 left,
@@ -823,20 +865,22 @@ impl View {
                 left + self.f(12) + offset * self.f(22),
                 cy,
                 self.f(1) * radius,
-                gfx::argb(INK, 255),
+                gfx::argb(blend(INK, BG, offset), 255),
             );
             let mut caption = area;
             caption.right -= px(56, self.dpi);
-            label(
-                dc,
-                caption,
-                &wide(if on { "On" } else { "Off" }),
-                self.dpi,
-                12,
-                600,
-                if on { ACCENT_TEXT } else { MUTED },
-                DT_CENTER,
-            );
+            if area.right > px(60, self.dpi) {
+                label(
+                    dc,
+                    caption,
+                    &wide(if on { "On" } else { "Off" }),
+                    self.dpi,
+                    12,
+                    600,
+                    if on { ACCENT_TEXT } else { MUTED },
+                    DT_CENTER,
+                );
+            }
             if focus {
                 gfx::round_rect(
                     dc,
@@ -858,21 +902,8 @@ impl View {
         let active_preset = button.preset().is_some() && button.preset() == self.preset;
         let fg;
         if nav.is_some() {
-            if active {
-                gfx::round_rect(dc, x, y, w, h, r, Some(gfx::argb(ACCENT_SOFT, 255)), None);
-                gfx::round_rect(
-                    dc,
-                    x + self.f(2),
-                    y + h * 0.28,
-                    self.f(3),
-                    h * 0.44,
-                    self.f(2),
-                    Some(gfx::argb(ACCENT, 255)),
-                    None,
-                );
-                fg = ACCENT_TEXT;
-            } else if hover > 0.0 || pressed {
-                let t = if pressed { 1.0 } else { hover };
+            let mix = if active { 0.65 + 0.35 * hover } else { hover };
+            if mix > 0.0 {
                 gfx::round_rect(
                     dc,
                     x,
@@ -880,13 +911,18 @@ impl View {
                     w,
                     h,
                     r,
-                    Some(gfx::argb(blend(SIDEBAR_BG, CARD_HI, t), 255)),
+                    Some(gfx::argb(
+                        blend(SIDEBAR_BG, if active { ACCENT_SOFT } else { CARD_HI }, mix),
+                        255,
+                    )),
                     None,
                 );
-                fg = blend(MUTED, INK, t);
-            } else {
-                fg = MUTED;
             }
+            fg = if active {
+                MINT
+            } else {
+                blend(MUTED, INK, hover)
+            };
         } else if active_preset {
             gfx::round_rect(
                 dc,
@@ -916,12 +952,12 @@ impl View {
                 (ACCENT_DEEP, ACCENT_DEEP)
             } else {
                 (
-                    blend(ACCENT, rgb(93, 162, 255), hover),
+                    blend(ACCENT, rgb(179, 255, 234), hover),
                     blend(ACCENT_DEEP, ACCENT, hover),
                 )
             };
             gfx::round_rect_gradient(dc, x, y, w, h, r, gfx::argb(c1, 255), gfx::argb(c2, 255));
-            fg = rgb(255, 255, 255);
+            fg = BG;
         } else {
             let bg = if pressed {
                 rgb(26, 31, 43)
@@ -962,10 +998,10 @@ impl View {
         let mut align = DT_CENTER;
         if let Some(icon) = button.icon() {
             let size = px(19, self.dpi);
-            let ix = area.left + px(14, self.dpi);
+            let ix = area.left + px(10, self.dpi);
             let iy = (area.top + area.bottom - size) / 2;
             icon.paint(dc, ix, iy, size, fg);
-            text_area.left += px(44, self.dpi);
+            text_area.left += px(36, self.dpi);
             align = DT_LEFT;
             if button == Diagnostics && self.crash {
                 gfx::circle(
@@ -976,10 +1012,31 @@ impl View {
                     gfx::argb(RED, 255),
                 );
             }
-        } else if button == Optimize {
+        } else if matches!(
+            button,
+            Optimize | StartScan | RemoveScan | Repository | Notices
+        ) {
             let size = px(17, self.dpi);
-            Icon::Zap.paint(dc, px(18, self.dpi), (area.bottom - size) / 2, size, fg);
+            let icon = match button {
+                StartScan if self.scan.running() => Icon::Cancel,
+                StartScan => Icon::Search,
+                RemoveScan => Icon::Bin,
+                Repository => Icon::External,
+                Notices => Icon::Book,
+                _ => Icon::Zap,
+            };
+            icon.paint(dc, px(14, self.dpi), (area.bottom - size) / 2, size, fg);
             text_area.left += px(22, self.dpi);
+        } else if matches!(button, FileAge | ScanSchedule) {
+            let size = px(16, self.dpi);
+            Icon::Down.paint(
+                dc,
+                area.right - px(26, self.dpi),
+                (area.bottom - size) / 2,
+                size,
+                fg,
+            );
+            text_area.right -= px(17, self.dpi);
         } else if button == HealthLink {
             let size = px(16, self.dpi);
             Icon::Arrow.paint(
@@ -1004,7 +1061,7 @@ impl View {
             text_area,
             &wide(self.label(button)),
             self.dpi,
-            if nav.is_some() { 14 } else { 13 },
+            13,
             if nav.is_some() && !active { 400 } else { 600 },
             fg,
             align,
@@ -1021,243 +1078,18 @@ impl View {
             fade: 1.0,
         };
         let (left, right) = self.content(client);
-        let width = client.right * 96 / self.dpi as i32;
-        let height = client.bottom * 96 / self.dpi as i32;
         fill(dc, client, BG);
-
-        // Sidebar
-        fill(
-            dc,
-            scale_rect(rect(0, 0, SIDEBAR, height), self.dpi),
-            SIDEBAR_BG,
-        );
-        fill(
-            dc,
-            scale_rect(rect(SIDEBAR, 0, SIDEBAR + 1, height), self.dpi),
-            BORDER,
-        );
-        let logo = BRAND.with(|logo| {
-            let mut logo = logo.borrow_mut();
-            let size = px(43, self.dpi);
-            if logo.0 != size {
-                if !logo.1.is_null() {
-                    DestroyIcon(logo.1);
-                }
-                *logo = (
-                    size,
-                    super::make_hicon(size as u32, crate::appicon::Badge::None),
-                );
-            }
-            *logo
-        });
-        DrawIconEx(
-            dc,
-            px(16, self.dpi),
-            px(26, self.dpi),
-            logo.1,
-            logo.0,
-            logo.0,
-            0,
-            null_mut(),
-            DI_NORMAL,
-        );
-        canvas.text(rect(65, 24, SIDEBAR - 8, 68), "PC Protector", 19, 600, INK);
-        canvas.boxed(rect(20, 88, SIDEBAR - 20, 89), 0, BORDER, None);
-        canvas.text(
-            rect(28, 108, SIDEBAR - 14, 126),
-            "WORKSPACE",
-            11,
-            600,
-            FAINT,
-        );
-        canvas.text(rect(28, 300, SIDEBAR - 14, 318), "SYSTEM", 11, 600, FAINT);
-        let status_top = height - 56;
-        canvas.boxed(
-            rect(20, status_top, SIDEBAR - 20, status_top + 1),
-            0,
-            BORDER,
-            None,
-        );
-        let (dot, state) = if self.crash {
-            (RED, "Crash detected")
-        } else if self.warning.is_some() {
-            (ORANGE, "Warning")
-        } else if self.sample_time.is_some() {
-            (GREEN, "Monitoring")
-        } else {
-            (FAINT, "Starting…")
-        };
-        let t = self.meters[0].changed.elapsed().as_secs_f32() / METER_MOTION.as_secs_f32();
-        if self.motion_enabled && self.page == Page::Overview && t < 1. {
-            canvas.ring_alpha(28, height - 28, 5. + 6. * t, dot, ((1. - t) * 120.) as u8);
-        }
-        canvas.dot(28, height - 28, 4, dot);
-        canvas.text(
-            rect(41, height - 45, SIDEBAR - 65, height - 11),
-            state,
-            12,
-            600,
-            if dot == FAINT { MUTED } else { dot },
-        );
-        canvas.label(
-            rect(SIDEBAR - 69, height - 45, SIDEBAR - 20, height - 11),
-            concat!("v", env!("CARGO_PKG_VERSION")),
-            12,
-            400,
-            FAINT,
-            DT_RIGHT,
-        );
-
-        // Header
-        let (title, subtitle) = match self.page {
-            Page::Overview => ("Overview", "Live performance and system health"),
-            Page::Presets => (
-                "Profiles",
-                "Choose how PC Protector monitors your computer.",
-            ),
-            Page::Cleanup => ("Cleanup", "Review temporary files or free up memory."),
-            Page::Settings => (
-                "Settings",
-                "Manage startup, monitoring and personal preferences.",
-            ),
-            Page::Diagnostics => (
-                "Diagnostics",
-                "System reports, warnings and unexpected shutdowns",
-            ),
-            Page::Specs => ("System specs", "Hardware, Windows and storage details"),
-            Page::Incidents => (
-                "Crash history",
-                "Select an event to see possible causes and next steps.",
-            ),
-        };
-        let head = canvas.appear(self.progress(0));
-        head.text(rect(left, 19, right, 58), title, 29, 600, INK);
-        head.text(
-            rect(
-                left,
-                57,
-                if self.page == Page::Settings || self.page == Page::Overview {
-                    right - 175
-                } else {
-                    right
-                },
-                79,
-            ),
-            subtitle,
-            14,
-            400,
-            MUTED,
-        );
-
+        self.chrome(&canvas, client);
         match self.page {
             Page::Overview => self.overview(&canvas, client),
             Page::Presets => self.presets(&canvas, client, left, right),
-            Page::Cleanup => self.cleanup(&canvas, left, right),
+            Page::Cleanup => self.cleanup(&canvas, client),
+            Page::Credits => self.credits(&canvas, left, right),
             Page::Settings => self.settings(&canvas, left, right),
             Page::Diagnostics => self.diagnostics(&canvas, left, right),
             Page::Specs => self.specifications(&canvas, left, right),
-            Page::Incidents => {
-                let c = canvas.appear(self.progress(1));
-                for (area, (heading, icon)) in self.history_areas(client).into_iter().zip([
-                    ("Events · 30 days", Icon::Clock),
-                    ("Diagnosis and next steps", Icon::Report),
-                ]) {
-                    c.card(area);
-                    c.chip(area.left + 14, area.top + 12, 28, Icon::Clock == icon, icon);
-                    c.text(
-                        rect(
-                            area.left + 52,
-                            area.top + 12,
-                            area.right - 14,
-                            area.top + 40,
-                        ),
-                        heading,
-                        14,
-                        700,
-                        INK,
-                    );
-                    c.boxed(
-                        rect(
-                            area.left + 14,
-                            area.top + 46,
-                            area.right - 14,
-                            area.top + 47,
-                        ),
-                        0,
-                        BORDER,
-                        None,
-                    );
-                }
-            }
+            Page::Incidents => self.incident_cards(&canvas, client),
         }
-
-        // Footer
-        let footer = height - 46;
-        fill(
-            dc,
-            scale_rect(rect(SIDEBAR + 1, footer, width, footer + 1), self.dpi),
-            BORDER,
-        );
-        let mut text_left = left;
-        if !self.busy && self.notice.is_empty() {
-            canvas.icon(Icon::Tray, left, footer + 15, 16, FAINT);
-            text_left += 24;
-            let info = self.sample_time.map_or("Waiting for data".into(), |t| {
-                format!(
-                    "Updated {}    ·    Every {} s",
-                    t.with_timezone(&chrono::Local).format("%H:%M:%S"),
-                    self.config.interval_secs
-                )
-            });
-            canvas.label(
-                rect(right - 210, footer + 4, right, height - 4),
-                &info,
-                12,
-                400,
-                FAINT,
-                DT_RIGHT,
-            );
-        }
-        if self.busy {
-            let angle = if self.motion_enabled {
-                self.busy_since.elapsed().as_secs_f32() * 300.0
-            } else {
-                0.0
-            };
-            canvas.spinner(left + 9, footer + 23, 7, angle);
-            text_left += 26;
-        }
-        let (text, size, weight, color) = if !self.notice.is_empty() {
-            (
-                self.notice.as_str(),
-                13,
-                600,
-                if self.error { RED } else { INK },
-            )
-        } else {
-            (
-                "Closing this window keeps PC Protector in the tray.",
-                12,
-                400,
-                FAINT,
-            )
-        };
-        canvas.text(
-            rect(
-                text_left,
-                footer + 4,
-                if self.notice.is_empty() {
-                    right - 216
-                } else {
-                    right
-                },
-                height - 4,
-            ),
-            text,
-            size,
-            weight,
-            color,
-        );
     }
 
     /// Stagger the entrance of consecutive elements.
@@ -1270,148 +1102,6 @@ impl View {
 
     fn f(&self, v: i32) -> f32 {
         v as f32 * self.dpi as f32 / 96.0
-    }
-
-    fn overview(&self, canvas: &Canvas, client: RECT) {
-        let (x, right) = self.content(client);
-        let height = client.bottom * 96 / self.dpi as i32;
-        let width = (right - x - 28) / 3;
-        let ram = self
-            .ram
-            .map_or("Waiting for data".into(), |(_, used, total)| {
-                format!("{used:.1} / {total:.1} GB")
-            });
-        let cpu = format!("{} logical processors", self.threads);
-        let gpu = match (&self.gpu_name, self.gpu_power) {
-            (Some(name), Some(w)) => format!("{w:.0} W   ·   {name}"),
-            (Some(name), _) => name.clone(),
-            _ if self.sample_time.is_none() => "Waiting for data".into(),
-            _ => "Sensor unavailable".into(),
-        };
-        let cards = [
-            (
-                "CPU usage",
-                Icon::Chip,
-                1,
-                self.cpu,
-                cpu,
-                "%",
-                (BLUE, rgb(70, 113, 251)),
-            ),
-            (
-                "Memory",
-                Icon::Memory,
-                0,
-                self.ram.map(|r| r.0),
-                ram,
-                "%",
-                (VIOLET, rgb(138, 92, 246)),
-            ),
-            (
-                "GPU temperature",
-                Icon::Gpu,
-                2,
-                self.gpu,
-                gpu,
-                "°C",
-                (MINT, rgb(19, 181, 157)),
-            ),
-        ];
-        for (i, (title, icon, m, value, detail, unit, colors)) in cards.into_iter().enumerate() {
-            let c = canvas.appear(self.progress(1 + i as u32));
-            let left = x + (width + 14) * i as i32;
-            let end = if i == 2 { right } else { left + width };
-            let narrow = end - left < 242;
-            let padding = if narrow { 16 } else { 20 };
-            let tx = left + padding;
-            c.card(rect(left, 98, end, 240));
-            let available = value.is_some();
-            let current = self.meters[m].value(self.motion_enabled);
-            let color = if available { colors.0 } else { FAINT };
-            let r = if narrow { 26 } else { 32 };
-            let cx = end - padding - r;
-            let cy = 165;
-            c.gauge(
-                cx,
-                cy,
-                r,
-                if available { current / 100. } else { 0. },
-                colors,
-            );
-            let size = if narrow { 23 } else { 26 };
-            c.icon(icon, cx - size / 2, cy - size / 2, size, color);
-            c.text(rect(tx, 113, end - 10, 137), title, 14, 600, MUTED);
-            let number = if available {
-                format!("{current:.0}{unit}")
-            } else {
-                "—".to_string()
-            };
-            c.text(
-                rect(tx, 139, cx - r - 3, 188),
-                &number,
-                if narrow { 31 } else { 36 },
-                600,
-                INK,
-            );
-            c.text(rect(tx, 199, end - 12, 224), &detail, 13, 400, MUTED);
-        }
-        self.history_chart(canvas, client);
-        let c = canvas.appear(self.progress(5));
-        let (heading, detail, color, icon) = if self.crash {
-            (
-                "Unexpected shutdown",
-                "Review the diagnosis and suggested checks.".into(),
-                RED,
-                Icon::Warning,
-            )
-        } else if let Some(warning) = &self.warning {
-            ("Recent warning", warning.clone(), ORANGE, Icon::Warning)
-        } else if self.sample_time.is_none() {
-            (
-                "Starting the monitor",
-                "Waiting for the first reading.".into(),
-                MUTED,
-                Icon::Clock,
-            )
-        } else {
-            let mode = if self.config.auto_clean_ram {
-                format!(
-                    "Auto RAM optimization at {:.0}%.",
-                    self.config.auto_clean_threshold
-                )
-            } else {
-                "Automatic RAM optimization is off.".into()
-            };
-            (
-                "System running normally",
-                format!("No recent warnings. {mode}"),
-                GREEN,
-                Icon::Shield,
-            )
-        };
-        let y = height - 130;
-        c.card(rect(x, y, right, height - 52));
-        c.boxed(
-            rect(x + 20, y + 19, x + 60, y + 59),
-            12,
-            blend(CARD, color, 0.12),
-            None,
-        );
-        c.icon(icon, x + 28, y + 27, 24, color);
-        c.text(
-            rect(x + 76, y + 14, right - 162, y + 39),
-            heading,
-            16,
-            600,
-            INK,
-        );
-        c.text(
-            rect(x + 76, y + 39, right - 162, y + 62),
-            &detail,
-            13,
-            400,
-            MUTED,
-        );
     }
 
     fn presets(&self, canvas: &Canvas, client: RECT, _left: i32, right: i32) {
@@ -1499,7 +1189,7 @@ impl View {
         let c = canvas.appear(self.progress(5));
         let x = self.content(client).0;
         c.row(
-            rect(x, 474, right, 548),
+            rect(x, 516, right, 592),
             if self.preset.is_none() {
                 "Custom profile · Active"
             } else {
@@ -1520,12 +1210,12 @@ impl View {
             let c = canvas.appear(self.progress(1));
             c.spinner(
                 left + 10,
-                132,
+                184,
                 8,
                 self.busy_since.elapsed().as_secs_f32() * 360.0,
             );
             c.text(
-                rect(left + 30, 118, right, 146),
+                rect(left + 30, 170, right, 198),
                 "Reading system information…",
                 15,
                 600,
@@ -1545,9 +1235,9 @@ impl View {
         for (index, (spec, icon)) in specs.iter().zip(icons).enumerate() {
             let c = canvas.appear(self.progress(1 + index as u32));
             let x = left + (index as i32 % 2) * (cell + 14);
-            let y = 112 + (index as i32 / 2) * 130;
+            let y = 148 + (index as i32 / 2) * 149;
             let end = x + cell;
-            c.card(rect(x, y, end, y + 118));
+            c.card(rect(x, y, end, y + 135));
             c.chip(x + 16, y + 16, 32, false, icon);
             c.text(
                 rect(x + 58, y + 18, end - 16, y + 46),
@@ -1571,43 +1261,6 @@ impl View {
                 MUTED,
             );
         }
-    }
-
-    fn cleanup(&self, canvas: &Canvas, x: i32, right: i32) {
-        let cards = [
-            (
-                "Temporary app files",
-                "Files in your Windows Temp folder older than two days.",
-                Icon::Folder,
-            ),
-            (
-                "Browser cache",
-                "Older cache files from Chrome, Edge, Brave and Firefox.",
-                Icon::Globe,
-            ),
-        ];
-        for (i, (title, description, icon)) in cards.into_iter().enumerate() {
-            let c = canvas.appear(self.progress(1 + i as u32));
-            let y = 112 + i as i32 * 112;
-            c.row(rect(x, y, right, y + 100), title, description, 186, icon);
-            if let Some((count, bytes)) = &self.previews[i] {
-                c.text(
-                    rect(x + 66, y + 73, right - 186, y + 96),
-                    &format!("{count} files · {bytes}"),
-                    12,
-                    700,
-                    ACCENT2,
-                );
-            }
-        }
-        let c = canvas.appear(self.progress(3));
-        c.row(
-            rect(x, 336, right, 436),
-            "Memory",
-            "Deep clean also clears standby RAM.",
-            346,
-            Icon::Memory,
-        );
     }
 
     pub fn select_settings(&mut self, tab: Button) {
@@ -1652,9 +1305,9 @@ impl View {
                 Animations => (
                     "Interface animations",
                     if !cfg.animations {
-                        "Off · show all changes immediately."
+                        "Show all changes immediately."
                     } else if self.motion_enabled {
-                        "On · smooth transitions for pages, charts and gauges."
+                        "Smooth transitions for pages, charts and switches."
                     } else {
                         "On · paused by Windows animation preferences."
                     }
@@ -1725,15 +1378,32 @@ impl View {
             };
             let c = canvas.appear(p);
             let y = SETTINGS_TOP + i as i32 * SETTINGS_STEP;
-            c.row(rect(x, y, right, y + 80), title, &detail, 196, icon);
+            c.row(
+                rect(x + 216, y, right, y + 80),
+                title,
+                &detail,
+                if self.switch_state(button).is_some() {
+                    125
+                } else {
+                    186
+                },
+                icon,
+            );
         }
+    }
+
+    fn diagnostic_cell(&self, x: i32, r: i32, i: usize) -> RECT {
+        let w = (r - x - 14) / 2;
+        let a = x + (w + 14) * (i as i32 % 2);
+        let y = 148 + (i as i32 / 2) * 223;
+        rect(a, y, a + w, y + 209)
     }
 
     fn diagnostics(&self, canvas: &Canvas, x: i32, right: i32) {
         let rows = [
             (
                 "System status",
-                "Open current readings, charts and top processes in your browser.",
+                "View readings, charts and top processes as HTML.",
                 Icon::Pulse,
             ),
             (
@@ -1750,10 +1420,26 @@ impl View {
         ];
         for (i, (title, description, icon)) in rows.into_iter().enumerate() {
             let c = canvas.appear(self.progress(1 + i as u32));
-            let y = 112 + i as i32 * 94;
-            c.row(rect(x, y, right, y + 84), title, description, 186, icon);
+            let area = self.diagnostic_cell(x, right, i);
+            let (a, t) = (area.left + 20, area.top);
+            c.card(area);
+            c.chip(a, t + 19, 36, false, icon);
+            c.text(
+                rect(a, t + 63, area.right - 16, t + 91),
+                title,
+                18,
+                600,
+                INK,
+            );
+            c.text(
+                rect(a, t + 91, area.right - 16, t + 119),
+                description,
+                13,
+                400,
+                MUTED,
+            );
             if i == 1 && self.crash {
-                c.dot(x + 54, y + 24, 5, RED);
+                c.dot(a + 36, t + 20, 5, RED);
             }
         }
     }
@@ -1774,7 +1460,7 @@ struct Canvas {
 impl Canvas {
     fn appear(&self, p: f32) -> Canvas {
         Canvas {
-            oy: ((1.0 - p) * 5.0).round() as i32,
+            oy: ((1.0 - p) * 10.0).round() as i32,
             fade: p,
             ..*self
         }
@@ -1899,33 +1585,6 @@ impl Canvas {
         };
     }
 
-    fn gauge(&self, cx: i32, cy: i32, r: i32, ratio: f32, (c1, c2): (u32, u32)) {
-        let (fx, fy, fr, w) = (self.f(cx), self.f(cy + self.oy), self.f(r), self.f(7));
-        unsafe {
-            gfx::arc(
-                self.dc,
-                fx,
-                fy,
-                fr,
-                -90.0,
-                360.0,
-                gfx::argb(self.col(rgb(43, 49, 61)), 255),
-                w,
-            );
-            gfx::arc_gradient(
-                self.dc,
-                fx,
-                fy,
-                fr,
-                -90.0,
-                360.0 * ratio.clamp(0.0, 1.0),
-                gfx::argb(self.col(c1), 255),
-                gfx::argb(self.col(c2), 255),
-                w,
-            );
-        }
-    }
-
     fn spinner(&self, cx: i32, cy: i32, r: i32, angle: f32) {
         unsafe {
             gfx::ring(
@@ -1976,12 +1635,7 @@ impl Canvas {
 
     fn row(&self, area: RECT, heading: &str, detail: &str, action_width: i32, icon: Icon) {
         self.card(area);
-        let mid = (area.top + area.bottom) / 2
-            - if area.bottom - area.top == 100 && icon != Icon::Memory {
-                6
-            } else {
-                0
-            };
+        let mid = (area.top + area.bottom) / 2;
         self.chip(area.left + 18, mid - 18, 36, false, icon);
         self.text(
             rect(area.left + 66, mid - 22, area.right - action_width, mid + 2),
@@ -2041,7 +1695,39 @@ pub unsafe fn fill(dc: HDC, rect: RECT, color: u32) {
     DeleteObject(brush);
 }
 
+// GDI copies the fonts into this process only. Windows releases them at exit.
+// Load just once, even when changing DPI or recreating a dashboard.
+fn bundled_fonts() -> bool {
+    static LOADED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *LOADED.get_or_init(|| {
+        let fonts: [&[u8]; 3] = [
+            include_bytes!("../../assets/fonts/Inter-Regular.ttf"),
+            include_bytes!("../../assets/fonts/Inter-SemiBold.ttf"),
+            include_bytes!("../../assets/fonts/InterDisplay-SemiBold.ttf"),
+        ];
+        fonts.into_iter().all(|bytes| unsafe {
+            let mut count = 0;
+            let resource = AddFontMemResourceEx(
+                bytes.as_ptr().cast(),
+                bytes.len() as u32,
+                std::ptr::null(),
+                &mut count,
+            );
+            !resource.is_null() && count > 0
+        })
+    })
+}
+
 pub unsafe fn font(dpi: u32, size: i32, weight: i32) -> HFONT {
+    let family = if !bundled_fonts() {
+        "Segoe UI"
+    } else if weight >= 550 && size >= 20 {
+        "Inter Display SemiBold"
+    } else if weight >= 550 {
+        "Inter SemiBold"
+    } else {
+        "Inter"
+    };
     CreateFontW(
         -px(size, dpi),
         0,
@@ -2056,7 +1742,7 @@ pub unsafe fn font(dpi: u32, size: i32, weight: i32) -> HFONT {
         0,
         CLEARTYPE_QUALITY as u32,
         0,
-        wide("Segoe UI").as_ptr(),
+        wide(family).as_ptr(),
     )
 }
 

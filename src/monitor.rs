@@ -16,6 +16,19 @@ use sysinfo::{Components, ProcessesToUpdate, System};
 const RAM_PRESSURE_SAMPLES: u8 = 3;
 const RAM_OPTIMIZATION_INTERVAL: Duration = Duration::from_secs(600);
 
+// Partition in linear time, then sort only the five visible rows.
+fn ranked(
+    list: &mut [ProcInfo],
+    compare: impl Fn(&ProcInfo, &ProcInfo) -> std::cmp::Ordering,
+) -> Vec<ProcInfo> {
+    let n = list.len().min(5);
+    if list.len() > n {
+        list.select_nth_unstable_by(n, &compare);
+    }
+    list[..n].sort_unstable_by(compare);
+    list[..n].to_vec()
+}
+
 #[derive(Default)]
 struct RamPressure {
     high_samples: u8,
@@ -100,10 +113,14 @@ impl Monitor {
                 ram_mb: mem / 1_048_576,
             })
             .collect();
-        list.sort_by(|a, b| b.cpu_pct.total_cmp(&a.cpu_pct));
-        let top_cpu: Vec<ProcInfo> = list.iter().take(5).cloned().collect();
-        list.sort_by(|a, b| b.ram_mb.cmp(&a.ram_mb));
-        let top_ram: Vec<ProcInfo> = list.iter().take(5).cloned().collect();
+        let top_cpu = ranked(&mut list, |a, b| {
+            b.cpu_pct
+                .total_cmp(&a.cpu_pct)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        let top_ram = ranked(&mut list, |a, b| {
+            b.ram_mb.cmp(&a.ram_mb).then_with(|| a.name.cmp(&b.name))
+        });
 
         let gpu = if let Some(nvidia) = &self.nvidia {
             nvidia.sample()

@@ -227,14 +227,14 @@ fn wizard_art(directory: &std::path::Path) -> std::io::Result<()> {
             if (x % 36 == 30 || x % 36 == 31) && y % 36 < 2 {
                 glow += 0.19;
             }
-            let mut rgb = [11. + glow * 20., 16. + glow * 46., 29. + glow * 95.];
+            let mut rgb = [10. + glow * 8., 16. + glow * 71., 24. + glow * 62.];
             // Two overlapping sets of fine curves echo the performance chart.
             if y > 532 {
                 for j in 0..22 {
                     let k = j as f32;
                     let line = 730. + 9. * k + 84. * (u / 133. + k * 0.123).sin();
                     let a = ((2. - (y as f32 - line).abs()).clamp(0., 1.)) * (1. - k / 26.);
-                    for (ch, delta) in rgb.iter_mut().zip([51. + k * 3., 110. - k * 2., 203.]) {
+                    for (ch, delta) in rgb.iter_mut().zip([66. + k * 3., 210. - k * 2., 166.]) {
                         *ch += delta * a;
                     }
                 }

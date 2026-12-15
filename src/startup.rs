@@ -3,7 +3,6 @@
 use crate::diagnose::{self, Analysis, Incident};
 use crate::state::{Heartbeat, IncidentSummary, Seen};
 use crate::{events, report, winutil};
-use std::fmt::Write;
 use std::path::PathBuf;
 
 pub struct CheckResult {
@@ -95,7 +94,7 @@ pub fn check(prev: Option<Heartbeat>, force_newest: bool) -> Option<CheckResult>
         }
     };
     let (inc, a, hb) = items.last().unwrap();
-    let summary = summarize(inc, a);
+    let summary = summarize(inc, a, hb.as_ref());
     if !force_newest {
         for inc in &new {
             if !seen.records.contains(&inc.record_id) {
@@ -104,6 +103,16 @@ pub fn check(prev: Option<Heartbeat>, force_newest: bool) -> Option<CheckResult>
         }
         seen.initialized = true;
         seen.last_report = path.clone();
+        // Keep only matched readings, and only for the history window.
+        if let Some(old) = seen.last_incident.take().filter(|s| {
+            s.reading.is_some()
+                && s.when >= chrono::Utc::now() - chrono::Duration::days(DAYS.into())
+        }) {
+            seen.snapshots.push(old);
+            if seen.snapshots.len() > 128 {
+                seen.snapshots.remove(0);
+            }
+        }
         seen.last_incident = Some(summary.clone());
         seen.save();
     }
@@ -140,57 +149,54 @@ pub fn history() -> Result<(PathBuf, usize), String> {
     Ok((p, incidents.len()))
 }
 
-fn summarize(incident: &Incident, analysis: &Analysis) -> IncidentSummary {
-    let when = incident.crash_time.unwrap_or(incident.boot_time);
-    let mut details = format!(
-        "{}\n{}\n\n{}\n",
-        analysis.headline,
-        report::fmt_time(when),
-        analysis.explanation
-    );
-    if !analysis.facts.is_empty() {
-        details.push_str("\nRECORDED EVENTS\n");
-        for fact in &analysis.facts {
-            let _ = writeln!(details, "• {fact}");
-        }
-    }
-    if !analysis.causes.is_empty() {
-        details.push_str("\nPOSSIBLE CAUSES AND NEXT STEPS\n");
-        for (index, cause) in analysis.causes.iter().enumerate() {
-            let _ = writeln!(details, "\n{}. {}", index + 1, cause.title);
-            if !cause.why.is_empty() {
-                let _ = writeln!(details, "{}", cause.why);
-            }
-            for fix in &cause.fixes {
-                let _ = writeln!(details, "• {fix}");
-            }
-        }
-    }
+pub(crate) fn summarize(
+    incident: &Incident,
+    analysis: &Analysis,
+    hb: Option<&Heartbeat>,
+) -> IncidentSummary {
     IncidentSummary {
         id: incident.record_id,
-        when,
+        when: incident.crash_time.unwrap_or(incident.boot_time),
         title: analysis.headline.clone(),
-        details,
+        details: String::new(),
+        kind: Some(incident.kind.clone()),
+        restart_only: incident.crash_time.is_none(),
+        hardware_events: incident
+            .related
+            .iter()
+            .filter(|ev| ev.provider.to_ascii_lowercase().contains("whea"))
+            .count(),
+        analysis: Some(analysis.clone()),
+        reading: hb.and_then(Heartbeat::last).cloned(),
     }
 }
 
 pub fn incident_history() -> Result<Vec<IncidentSummary>, String> {
     let events = events::query_all(DAYS as u64 * DAY_MS)?;
-    let mut saved = Seen::load().last_incident;
+    let seen = Seen::load();
+    let oldest = chrono::Local::now().date_naive() - chrono::Duration::days(29);
+    let mut saved: std::collections::HashMap<_, _> = seen
+        .snapshots
+        .into_iter()
+        .chain(seen.last_incident)
+        .filter(|s| s.analysis.is_some())
+        .map(|s| ((s.id, s.when), s))
+        .collect();
     Ok(diagnose::find_incidents(&events)
         .iter()
         .rev()
+        .filter(|inc| {
+            inc.crash_time
+                .unwrap_or(inc.boot_time)
+                .with_timezone(&chrono::Local)
+                .date_naive()
+                >= oldest
+        })
         .map(|incident| {
-            if saved
-                .as_ref()
-                .is_some_and(|summary| summary.id == incident.record_id)
-            {
-                let summary = saved.take().unwrap();
-                if summary.when == incident.crash_time.unwrap_or(incident.boot_time) {
-                    return summary;
-                }
-            }
-            summarize(incident, &diagnose::analyze(incident, None))
+            let when = incident.crash_time.unwrap_or(incident.boot_time);
+            saved
+                .remove(&(incident.record_id, when))
+                .unwrap_or_else(|| summarize(incident, &diagnose::analyze(incident, None), None))
         })
         .collect())
 }

@@ -153,6 +153,7 @@ pub fn run(hb: Arc<Mutex<Heartbeat>>, cfg: Arc<Mutex<Config>>, ui: TrayState, sh
     }
 
     let mut current_icon = 0usize;
+    let mut previous_tip = String::new();
     let mut last_ui = Instant::now() - Duration::from_secs(10);
     let mut msg: MSG = unsafe { std::mem::zeroed() };
 
@@ -163,7 +164,13 @@ pub fn run(hb: Arc<Mutex<Heartbeat>>, cfg: Arc<Mutex<Config>>, ui: TrayState, sh
 
     'outer: loop {
         unsafe {
-            MsgWaitForMultipleObjects(0, std::ptr::null(), 0, 250, QS_ALLINPUT);
+            MsgWaitForMultipleObjects(
+                0,
+                std::ptr::null(),
+                0,
+                panel.poll_interval_ms(),
+                QS_ALLINPUT,
+            );
             while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if msg.message == WM_QUIT {
                     break 'outer;
@@ -275,7 +282,9 @@ pub fn run(hb: Arc<Mutex<Heartbeat>>, cfg: Arc<Mutex<Config>>, ui: TrayState, sh
                     .map_or(false, |w| Utc::now() - w.t < ChronoDuration::minutes(10));
                 (tooltip(&h), recent)
             };
-            let _ = tray.set_tooltip(Some(tip));
+            if tip != previous_tip && tray.set_tooltip(Some(tip.as_str())).is_ok() {
+                previous_tip = tip;
+            }
             let want = if ui.crash_flag.load(Ordering::Relaxed) {
                 2
             } else if warn {

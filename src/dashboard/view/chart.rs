@@ -2,7 +2,7 @@
 use super::*;
 use chrono::Local;
 
-pub(super) const COLORS: [u32; 3] = [BLUE, VIOLET, MINT];
+pub(super) const COLORS: [u32; 3] = [MINT, VIOLET, ORANGE];
 pub(super) const LINES: [Button; 3] = [CpuLine, RamLine, GpuLine];
 pub(super) const RANGES: [Button; 3] = [Minute, FiveMinutes, AllTime];
 
@@ -40,6 +40,55 @@ fn fraction(start: DateTime<Utc>, end: DateTime<Utc>, t: DateTime<Utc>) -> f32 {
 }
 
 impl History {
+    pub(super) fn sparkline(&self, c: &Canvas, rect: RECT, i: usize, color: u32, value: f32) {
+        let recent = &self.readings[self.readings.len().saturating_sub(32)..];
+        let metric = |p: &Reading| if i == 2 { p.temp } else { p.values[i] };
+        if recent.len() < 2 || recent.last().and_then(metric).is_none() {
+            for j in 0..15 {
+                let p = rect.left + j * (rect.right - rect.left) / 15;
+                c.boxed(
+                    super::rect(p, rect.top + 26, p + 4, rect.top + 27),
+                    0,
+                    FAINT,
+                    None,
+                );
+            }
+            return;
+        }
+        let start = recent
+            .iter()
+            .rposition(|p| metric(p).is_none())
+            .map_or(0, |j| j + 1);
+        let recent = &recent[start..];
+        if recent.len() < 2 {
+            return;
+        }
+        let (x, y, w, h) = c.rf(rect);
+        let mut points = [(0., 0.); 32];
+        let lo = recent.iter().filter_map(metric).fold(100., f32::min);
+        let hi = recent.iter().filter_map(metric).fold(0., f32::max);
+        let span = (hi - lo).max(10.);
+        let mid = (hi + lo) / 2.;
+        for (j, p) in recent.iter().enumerate() {
+            let v = if j + 1 == recent.len() {
+                value
+            } else {
+                metric(p).unwrap_or_default()
+            };
+            points[j] = (
+                x + w * j as f32 / (recent.len() - 1) as f32,
+                y + h * (0.5 - 0.8 * ((v - mid) / span).clamp(-0.5, 0.5) * c.fade),
+            );
+        }
+        let points = &points[..recent.len()];
+        let (xx, yy) = points[points.len() - 1];
+        unsafe {
+            gfx::area_chart(c.dc, points, y + h, c.col(color), c.f(2));
+            gfx::circle(c.dc, xx, yy, c.f(5), gfx::argb(c.col(color), 48));
+            gfx::circle(c.dc, xx, yy, c.f(3), gfx::argb(c.col(color), 255));
+        }
+    }
+
     pub(super) fn update(&mut self, hb: &Heartbeat) {
         self.readings.clear();
         // A system clock correction can move the time backwards. Keep the monotone suffix.
@@ -137,9 +186,10 @@ impl View {
     }
 
     fn plot(&self, client: RECT) -> RECT {
-        let (x, right) = self.content(client);
+        let x = self.content(client).0;
+        let right = self.split(client) - 14;
         let height = client.bottom * 96 / self.dpi as i32;
-        rect(x + 63, 322, right - 32, height - 189)
+        rect(x + 58, 362, right - 34, height - 171)
     }
 
     /// The client uses device units, including on fractional DPI monitors.
@@ -170,14 +220,15 @@ impl View {
     }
 
     pub(super) fn chart_button(&self, b: Button, client: RECT) -> Option<RECT> {
-        let (left, right) = self.content(client);
+        let left = self.content(client).0;
+        let right = self.split(client) - 14;
         if let Some(i) = LINES.iter().position(|&x| x == b) {
-            let x = left + 224 + i as i32 * 67;
-            return Some(rect(x, 267, x + 64, 297));
+            let x = left + 132 + i as i32 * 67;
+            return Some(rect(x, 308, x + 64, 338));
         }
         let i = RANGES.iter().position(|&x| x == b)?;
         let x = right - 161 + i as i32 * 48;
-        Some(rect(x, 267, x + 46, 297))
+        Some(rect(x, 308, x + 46, 338))
     }
 
     pub(super) unsafe fn paint_chart_button(
@@ -193,7 +244,7 @@ impl View {
         let line = LINES.iter().position(|&b| b == button);
         let active = line.map_or(self.history.range == button, |i| self.history.visible[i]);
         let bg = if line.is_none() && active {
-            rgb(47, 54, 67)
+            ACCENT_SOFT
         } else {
             blend(CARD, CARD_HI, hover)
         };
@@ -208,7 +259,11 @@ impl View {
             focus.then_some((gfx::argb(BLUE, 255), s)),
         );
         let mut fg = if active {
-            INK
+            if line.is_some() {
+                INK
+            } else {
+                MINT
+            }
         } else {
             blend(MUTED, INK, hover)
         };
@@ -240,18 +295,13 @@ impl View {
     }
 
     pub(super) fn history_chart(&self, canvas: &Canvas, client: RECT) {
-        let (x, right) = self.content(client);
+        let x = self.content(client).0;
+        let right = self.split(client) - 14;
         let plot = self.plot(client);
         let c = canvas.appear(self.progress(4));
-        c.card(rect(x, 254, right, plot.bottom + 45));
-        c.icon(Icon::Chart, x + 20, 272, 20, BLUE);
-        c.text(
-            rect(x + 50, 264, x + 221, 300),
-            "Performance history",
-            15,
-            600,
-            INK,
-        );
+        c.card(rect(x, 294, right, plot.bottom + 43));
+        c.icon(Icon::Chart, x + 18, 313, 20, MINT);
+        c.text(rect(x + 47, 304, x + 131, 342), "Activity", 16, 600, INK);
         for i in 0..=4 {
             let y = plot.top + (plot.bottom - plot.top) * i / 4;
             c.label(
