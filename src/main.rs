@@ -10,6 +10,7 @@ mod dashboard;
 mod diagnose;
 mod events;
 mod monitor;
+mod nvml;
 mod presets;
 mod ram;
 mod report;
@@ -31,6 +32,7 @@ const HELP: &str = "PC Protector | Windows system monitor
 
 Usage
   PC-Protector.exe                     Open the dashboard
+  PC-Protector.exe --licenses          Show bundled license notices
   PC-Protector.exe --status            Generate a system status report
   PC-Protector.exe --history           Show crash history for the last 30 days
   PC-Protector.exe --test-crash        Analyze the latest crash without marking it as seen
@@ -86,6 +88,10 @@ fn main() {
             winutil::attach_console();
             println!("{HELP}");
         }
+        Some("--licenses") => {
+            winutil::attach_console();
+            println!("{}", include_str!("../LICENSES.txt"));
+        }
         Some("--status") => {
             winutil::attach_console();
             let mut mon = monitor::Monitor::new();
@@ -94,7 +100,10 @@ fn main() {
             hb.push_sample(mon.sample());
             match report::status_report(&hb) {
                 Ok(p) => show(&p),
-                Err(e) => eprintln!("Error: {e}"),
+                Err(e) => {
+                    eprintln!("Error: {e}");
+                    std::process::exit(1);
+                }
             }
         }
         Some("--history") => {
@@ -104,7 +113,10 @@ fn main() {
                     println!("Crashes found: {n}");
                     show(&p);
                 }
-                Err(e) => eprintln!("Error: {e}"),
+                Err(e) => {
+                    eprintln!("Error: {e}");
+                    std::process::exit(1);
+                }
             }
         }
         Some("--test-crash") => {

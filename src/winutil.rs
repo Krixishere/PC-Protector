@@ -26,7 +26,18 @@ pub fn wide(s: &str) -> Vec<u16> {
 }
 
 pub fn hidden_cmd(program: &str) -> Command {
-    let mut c = Command::new(program);
+    // Launch the Windows tools from System32, including when a portable
+    // executable is opened next to other downloaded files.
+    let system = std::env::var_os("SystemRoot")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"));
+    let mut path = system.join("System32").join(format!("{program}.exe"));
+    if program == "nvidia-smi" && !path.is_file() {
+        if let Some(root) = std::env::var_os("ProgramFiles") {
+            path = std::path::PathBuf::from(root).join(r"NVIDIA Corporation\NVSMI\nvidia-smi.exe");
+        }
+    }
+    let mut c = Command::new(path);
     c.creation_flags(CREATE_NO_WINDOW);
     c
 }

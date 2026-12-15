@@ -115,6 +115,7 @@ impl Preset {
     }
 
     pub fn apply_to(self, c: &mut Config) {
+        c.remember_custom();
         let (interval, history, hw, auto, threshold, gpu, ram, cpu) = match self {
             Preset::Game => (2, 10, 60, true, 85.0, 83.0, 90.0, 92.0),
             Preset::Balanced => (5, 10, 60, true, 90.0, 85.0, 92.0, 92.0),
@@ -151,6 +152,26 @@ mod tests {
         assert!(!c.auto_clean_ram);
         assert!(c.open_crash_details && c.animations);
         assert_eq!(c.battery_warn, 10);
+    }
+
+    #[test]
+    fn custom_survives_switching_and_a_restart() {
+        let mut c = Config {
+            preset: "custom".into(),
+            interval_secs: 15,
+            auto_clean_threshold: 94.,
+            ..Config::default()
+        };
+        Preset::Quiet.apply_to(&mut c);
+        Preset::Hunter.apply_to(&mut c);
+        c.animations = false;
+        let mut restored: Config =
+            serde_json::from_slice(&serde_json::to_vec(&c).unwrap()).unwrap();
+        restored.restore_custom();
+        assert_eq!(restored.interval_secs, 15);
+        assert_eq!(restored.auto_clean_threshold, 94.);
+        assert!(!restored.animations);
+        assert_eq!(current(&restored), None);
     }
 
     #[test]

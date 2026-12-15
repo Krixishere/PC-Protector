@@ -809,3 +809,38 @@ pub fn analyze(inc: &Incident, hb: Option<&Heartbeat>) -> Analysis {
         causes,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::parse;
+
+    #[test]
+    fn connects_kernel_power_with_the_nearby_stop_code_and_hardware_event() {
+        let log = parse(
+            r#"
+        <Event><System><Provider Name="Microsoft-Windows-WHEA-Logger"/><EventID>18</EventID>
+        <TimeCreated SystemTime="2026-03-16T13:29:55Z"/><EventRecordID>38</EventRecordID></System></Event>
+        <Event><System><Provider Name="Microsoft-Windows-Kernel-Power"/><EventID>41</EventID>
+        <TimeCreated SystemTime="2026-03-16T13:30:10Z"/><EventRecordID>39</EventRecordID></System>
+        <EventData><Data Name="BugcheckCode">0</Data></EventData></Event>
+        <Event><System><Provider Name="Microsoft-Windows-WER-SystemErrorReporting"/><EventID>1001</EventID>
+        <TimeCreated SystemTime="2026-03-16T13:30:17Z"/><EventRecordID>40</EventRecordID></System>
+        <EventData><Data Name="param1">0x00000124 (0,0,0,0)</Data></EventData></Event>"#,
+        );
+        let incidents = find_incidents(&log);
+        assert_eq!(incidents.len(), 1);
+        let inc = &incidents[0];
+        assert_eq!(inc.kind, CrashKind::Bsod(0x124));
+        assert_eq!(inc.related.len(), 1);
+        assert_eq!(inc.related[0].id, 18);
+        let analysis = analyze(inc, None);
+        assert!(analysis.causes.iter().any(|cause| !cause.fixes.is_empty()));
+        assert_eq!(find_incidents(&log[..2])[0].kind, CrashKind::PowerLoss);
+        let mut heartbeat = Heartbeat::new();
+        heartbeat.last_update = inc.boot_time - Duration::seconds(15);
+        assert!(heartbeat_matches(&heartbeat, inc, &log));
+        heartbeat.clean_exit = true;
+        assert!(!heartbeat_matches(&heartbeat, inc, &log));
+    }
+}

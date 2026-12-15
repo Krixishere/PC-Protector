@@ -299,15 +299,25 @@ impl Dashboard {
                 view::px(START_HEIGHT, dpi),
             );
             AdjustWindowRectExForDpi(&mut rect, WINDOW_STYLE, 0, 0, dpi);
+            // Keep the entire client visible on smaller displays and above the taskbar.
+            let mut work = view::rect(
+                0,
+                0,
+                GetSystemMetrics(SM_CXSCREEN),
+                GetSystemMetrics(SM_CYSCREEN),
+            );
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut work as *mut RECT).cast(), 0);
+            let width = (rect.right - rect.left).min(work.right - work.left);
+            let height = (rect.bottom - rect.top).min(work.bottom - work.top);
             let hwnd = CreateWindowExW(
                 WS_EX_CONTROLPARENT,
                 class.as_ptr(),
                 wide("PC Protector").as_ptr(),
                 WINDOW_STYLE,
-                CW_USEDEFAULT,
-                CW_USEDEFAULT,
-                rect.right - rect.left,
-                rect.bottom - rect.top,
+                work.left + (work.right - work.left - width) / 2,
+                work.top + (work.bottom - work.top - height) / 2,
+                width,
+                height,
                 null_mut(),
                 null_mut(),
                 instance,
@@ -592,6 +602,44 @@ impl Dashboard {
         cfg: &Mutex<Config>,
         autostart_enabled: &AtomicBool,
     ) {
+        match button {
+            Button::CpuLine
+            | Button::RamLine
+            | Button::GpuLine
+            | Button::Minute
+            | Button::FiveMinutes
+            | Button::AllTime => {
+                edit_view(|v| v.chart_action(button));
+                return;
+            }
+            Button::CustomProfile => {
+                let mut c = cfg.lock().unwrap();
+                if presets::current(&c).is_some() && c.custom.is_some() {
+                    let result = c.update(false, Config::restore_custom);
+                    edit_view(|v| {
+                        v.set_notice(
+                            result,
+                            "Custom settings restored. The Windows power plan is unchanged.",
+                        )
+                    });
+                } else {
+                    edit_view(|v| {
+                        v.navigate(Page::Settings);
+                        v.select_settings(Button::MonitorTab);
+                    });
+                }
+                return;
+            }
+            Button::ProfileLink => {
+                edit_view(|v| v.navigate(Page::Presets));
+                return;
+            }
+            Button::HealthLink => {
+                edit_view(|v| v.navigate(Page::Diagnostics));
+                return;
+            }
+            _ => {}
+        }
         if let Some(page) = button.page() {
             edit_view(|view| view.navigate(page));
             return;
@@ -839,6 +887,15 @@ impl Dashboard {
             }
             let mut client = view::rect(0, 0, 0, 0);
             GetClientRect(self.hwnd, &mut client);
+            let scale = layout_dpi(GetDpiForWindow(self.hwnd), client);
+            VIEW.with(|current| {
+                if let Some(view) = current.borrow_mut().as_mut() {
+                    if view.dpi != scale {
+                        view::release_fonts();
+                        view.dpi = scale;
+                    }
+                }
+            });
             let (buttons, history, dpi, motion) = VIEW.with(|view| {
                 let view = view.borrow();
                 let view = view.as_ref().unwrap();
@@ -952,6 +1009,11 @@ fn show(hwnd: HWND) {
     }
 }
 
+fn layout_dpi(dpi: u32, client: RECT) -> u32 {
+    let fit = (client.right * 96 / MIN_WIDTH).min(client.bottom * 96 / MIN_HEIGHT);
+    dpi.max(96).min(fit.max(72) as u32)
+}
+
 unsafe extern "system" fn window_proc(
     hwnd: HWND,
     message: u32,
@@ -960,6 +1022,30 @@ unsafe extern "system" fn window_proc(
 ) -> LRESULT {
     match message {
         SHOW_PANEL => show(hwnd),
+        WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_MOUSELEAVE_MSG => {
+            let mut client = view::rect(0, 0, 0, 0);
+            GetClientRect(hwnd, &mut client);
+            let position = if message == WM_MOUSELEAVE_MSG {
+                None
+            } else {
+                let mut track = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                TrackMouseEvent(&mut track);
+                Some((lparam as i16 as i32, (lparam >> 16) as i16 as i32))
+            };
+            let changed = VIEW.with(|v| {
+                v.borrow_mut()
+                    .as_mut()
+                    .is_some_and(|v| v.chart_pointer(client, position, message == WM_LBUTTONDOWN))
+            });
+            if changed {
+                InvalidateRect(hwnd, null(), 0);
+            }
+        }
         WM_CLOSE => {
             KillTimer(hwnd, MOTION_TIMER);
             ShowWindow(hwnd, SW_HIDE);
@@ -1011,6 +1097,17 @@ unsafe extern "system" fn window_proc(
             AdjustWindowRectExForDpi(&mut size, WINDOW_STYLE, 0, 0, dpi);
             info.ptMinTrackSize.x = size.right - size.left;
             info.ptMinTrackSize.y = size.bottom - size.top;
+            let mut monitor: MONITORINFO = std::mem::zeroed();
+            monitor.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(
+                MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+                &mut monitor,
+            ) != 0
+            {
+                let work = monitor.rcWork;
+                info.ptMinTrackSize.x = info.ptMinTrackSize.x.min(work.right - work.left);
+                info.ptMinTrackSize.y = info.ptMinTrackSize.y.min(work.bottom - work.top);
+            }
         }
         WM_COMMAND if wparam >> 16 == BN_CLICKED as usize && lparam != 0 => {
             if let Some(button) = BUTTONS.get((wparam as u16 as usize).wrapping_sub(1)) {

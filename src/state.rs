@@ -253,6 +253,20 @@ impl Seen {
 
 // Preferences
 
+/// Only the settings controlled by a preset are restored. Startup, battery,
+/// animations and opening crash reports remain global user choices.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct CustomProfile {
+    interval_secs: u64,
+    history_minutes: u32,
+    hw_check_secs: u64,
+    auto_clean_ram: bool,
+    auto_clean_threshold: f32,
+    gpu_temp_warn: f32,
+    ram_warn: f32,
+    cpu_temp_warn: f32,
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -274,6 +288,7 @@ pub struct Config {
     pub hw_check_secs: u64,
     pub open_crash_details: bool,
     pub animations: bool,
+    pub custom: Option<CustomProfile>,
 }
 
 impl Default for Config {
@@ -291,11 +306,41 @@ impl Default for Config {
             hw_check_secs: 60,
             open_crash_details: true,
             animations: true,
+            custom: None,
         }
     }
 }
 
 impl Config {
+    pub fn remember_custom(&mut self) {
+        if self.preset == "custom" {
+            self.custom = Some(CustomProfile {
+                interval_secs: self.interval_secs,
+                history_minutes: self.history_minutes,
+                hw_check_secs: self.hw_check_secs,
+                auto_clean_ram: self.auto_clean_ram,
+                auto_clean_threshold: self.auto_clean_threshold,
+                gpu_temp_warn: self.gpu_temp_warn,
+                ram_warn: self.ram_warn,
+                cpu_temp_warn: self.cpu_temp_warn,
+            });
+        }
+    }
+
+    pub fn restore_custom(&mut self) {
+        if let Some(p) = &self.custom {
+            self.interval_secs = p.interval_secs;
+            self.history_minutes = p.history_minutes;
+            self.hw_check_secs = p.hw_check_secs;
+            self.auto_clean_ram = p.auto_clean_ram;
+            self.auto_clean_threshold = p.auto_clean_threshold;
+            self.gpu_temp_warn = p.gpu_temp_warn;
+            self.ram_warn = p.ram_warn;
+            self.cpu_temp_warn = p.cpu_temp_warn;
+            self.preset = "custom".into();
+        }
+    }
+
     /// Bound the number of readings for the selected interval.
     pub fn sample_capacity(&self) -> usize {
         let secs = self.history_minutes.clamp(1, 120) as u64 * 60;
@@ -324,6 +369,7 @@ impl Config {
         change(&mut draft);
         if custom_profile {
             draft.preset = "custom".into();
+            draft.remember_custom();
         }
         draft.save()?;
         *self = draft;

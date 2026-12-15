@@ -93,6 +93,9 @@ fn main() {
         .collect();
 
     if let Some(ico) = std::env::args_os().nth(2) {
+        if let Some(dir) = std::path::Path::new(&ico).parent() {
+            wizard_art(dir).expect("Could not write setup images");
+        }
         let mut output = vec![0, 0, 1, 0];
         output.extend_from_slice(&(images.len() as u16).to_le_bytes());
         let mut offset = (6 + images.len() * 16) as u32;
@@ -174,4 +177,79 @@ fn main() {
         }
     }
     println!("Embedded {} icon sizes in {target}", images.len());
+}
+
+// The installer uses the same shield as the Start menu and tray. Generate both
+// raster sizes from the shared artwork to avoid checking in large BMP files.
+fn wizard_art(directory: &std::path::Path) -> std::io::Result<()> {
+    fn bitmap(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
+        let length = w * h * 4;
+        let mut bytes = b"BM".to_vec();
+        for word in [
+            54 + length,
+            0,
+            54,
+            40,
+            w,
+            h,
+            0x00200001,
+            0,
+            length,
+            0,
+            0,
+            0,
+            0,
+        ] {
+            bytes.extend_from_slice(&word.to_le_bytes());
+        }
+        for row in rgba.chunks_exact(w as usize * 4).rev() {
+            for p in row.chunks_exact(4) {
+                bytes.extend_from_slice(&[p[2], p[1], p[0], p[3]]);
+            }
+        }
+        bytes
+    }
+    const S: u32 = 192;
+    const W: u32 = 492;
+    const H: u32 = 942;
+    let icon = appicon::render(S, appicon::Badge::None);
+    std::fs::write(directory.join("setup-small.bmp"), bitmap(S, S, &icon))?;
+    let mut banner = Vec::with_capacity((W * H * 4) as usize);
+    for y in 0..H {
+        for x in 0..W {
+            let u = x as f32 - W as f32 * 0.5;
+            let v = y as f32 - 368.;
+            let d = u.hypot(v);
+            let mut glow = (-(d / 240.).powi(2)).exp();
+            for r in [134., 177., 230., 294., 370.] {
+                glow += (1.2 - (d - r).abs()).max(0.) * 0.24;
+            }
+            if (x % 36 == 30 || x % 36 == 31) && y % 36 < 2 {
+                glow += 0.19;
+            }
+            let mut rgb = [11. + glow * 20., 16. + glow * 46., 29. + glow * 95.];
+            // Two overlapping sets of fine curves echo the performance chart.
+            if y > 532 {
+                for j in 0..22 {
+                    let k = j as f32;
+                    let line = 730. + 9. * k + 84. * (u / 133. + k * 0.123).sin();
+                    let a = ((2. - (y as f32 - line).abs()).clamp(0., 1.)) * (1. - k / 26.);
+                    for (ch, delta) in rgb.iter_mut().zip([51. + k * 3., 110. - k * 2., 203.]) {
+                        *ch += delta * a;
+                    }
+                }
+            }
+            let (ix, iy) = (u as i32 + S as i32 / 2, v as i32 + S as i32 / 2);
+            if (0..S as i32).contains(&ix) && (0..S as i32).contains(&iy) {
+                let idx = (iy as usize * S as usize + ix as usize) * 4;
+                let alpha = icon[idx + 3] as f32 / 255.;
+                for i in 0..3 {
+                    rgb[i] = rgb[i] * (1. - alpha) + icon[idx + i] as f32 * alpha;
+                }
+            }
+            banner.extend(rgb.map(|v| v.round() as u8));
+            banner.push(255);
+        }
+    }
+    std::fs::write(directory.join("setup-banner.bmp"), bitmap(W, H, &banner))
 }

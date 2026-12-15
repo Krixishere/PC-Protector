@@ -20,7 +20,14 @@ UsePreviousTasks=no
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableWelcomePage=no
-WizardStyle=modern
+MinVersion=10.0
+WizardStyle=modern dark hidebevels
+WizardImageFile=target\setup-banner.bmp
+WizardSmallImageFile=target\setup-small.bmp
+WizardImageAlphaFormat=defined
+AppPublisherURL=https://github.com/Krixishere/PC-Protector
+AppSupportURL=https://github.com/Krixishere/PC-Protector/issues
+AppUpdatesURL=https://github.com/Krixishere/PC-Protector/releases
 SetupIconFile=target\protector.ico
 UninstallDisplayIcon={app}\PC-Protector.exe
 OutputDir=dist
@@ -43,10 +50,11 @@ SetupAppRunningError=PC Protector or an earlier version is running.%n%nOpen the 
 [Tasks]
 Name: "startup"; Description: "Start PC Protector in the system tray when I sign in"; GroupDescription: "Monitoring"; Check: StartupDefault
 Name: "startup"; Description: "Start PC Protector in the system tray when I sign in"; GroupDescription: "Monitoring"; Flags: unchecked; Check: not StartupDefault
-Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts"; Flags: unchecked; Check: not DesktopExists
-Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts"; Check: DesktopExists
+Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts"; Flags: unchecked; Check: not DesktopDefault
+Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts"; Check: DesktopDefault
 
 [Files]
+Source: "LICENSES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "dist\PC-Protector.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{localappdata}\StraznikPC\config.json"; DestDir: "{localappdata}\PCProtector"; Flags: external skipifsourcedoesntexist onlyifdoesntexist uninsneveruninstall
 Source: "{localappdata}\StraznikPC\zgloszone.json"; DestDir: "{localappdata}\PCProtector"; DestName: "incidents.json"; Flags: external skipifsourcedoesntexist onlyifdoesntexist uninsneveruninstall
@@ -95,12 +103,13 @@ begin
   else if LegacyStartup then
     Result := not Blocked('StraznikPC')
   else
-    Result := not FileExists(ExpandConstant('{localappdata}\StraznikPC\config.json'));
+    Result := False;
 end;
 
-function DesktopExists: Boolean;
+function DesktopDefault: Boolean;
 begin
-  Result := FileExists(ExpandConstant('{userdesktop}\PC Protector.lnk'));
+  Result := FileExists(ExpandConstant('{userdesktop}\PC Protector.lnk')) or
+    not FileExists(ExpandConstant('{app}\PC-Protector.exe'));
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

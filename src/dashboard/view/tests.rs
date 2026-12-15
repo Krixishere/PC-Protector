@@ -26,7 +26,7 @@ fn animations_stop_on_the_final_frame_and_target_only_changed_controls() {
     assert!(!v.in_motion());
     v.navigate(Page::Overview);
     v.entered = Instant::now() - PAGE_TOTAL;
-    v.series[0] = vec![1.0, 2.0, 3.0];
+    v.meters[0].to = 50.;
     v.meters[0].changed = Instant::now();
     assert_eq!(v.frame_targets(), (true, 0));
     v.meters[0].changed = Instant::now() - METER_MOTION;
@@ -47,6 +47,7 @@ fn settings_controls_fit_at_minimum_size_and_respect_reduced_motion() {
             let mut shown = Vec::<RECT>::new();
             for (button, placement) in BUTTONS.into_iter().zip(v.buttons(client)) {
                 let expected = NAV.contains(&button)
+                    || button == ProfileLink
                     || SETTINGS_TABS.contains(&button)
                     || button == Quit
                     || settings_buttons(tab).contains(&button);
@@ -80,28 +81,34 @@ fn render_previews() {
     v.motion_enabled = true;
     v.autostart = AutoStatus::On;
     v.preset = Some(Preset::Balanced);
-    v.sample_time = Some(Utc::now());
-    v.ram = Some((42.0, 6.7, 16.0));
-    v.cpu = Some(18.0);
-    v.gpu = Some(52.0);
-    v.gpu_name = Some("GeForce RTX 3060".into());
-    for (i, val) in [42.0, 18.0, 52.0].into_iter().enumerate() {
-        v.meters[i].to = val;
-        v.meters[i].changed = Instant::now() - METER_MOTION;
-        v.series[i] = (0..48)
-            .map(|t| val + (t as f32 * (0.32 + i as f32)).sin() * 4.0 + ((t * 13 + 1) % 9) as f32)
-            .collect();
+    v.threads = 16;
+    let hb = sample_history();
+    v.set_metrics(&hb);
+    v.motion_enabled = true;
+    for m in &mut v.meters {
+        m.changed = Instant::now() - METER_MOTION;
     }
     std::fs::create_dir_all("target").unwrap();
     for (page, name) in [
         (Page::Overview, "overview"),
+        (Page::Overview, "compact"),
+        (Page::Overview, "inspection"),
+        (Page::Diagnostics, "diagnostics"),
         (Page::Settings, "settings"),
         (Page::Presets, "profiles"),
         (Page::Cleanup, "cleanup"),
+        (Page::Cleanup, "scan"),
+        (Page::Overview, "scaled"),
         (Page::Settings, "monitoring"),
         (Page::Settings, "alerts"),
     ] {
         v.navigate(page);
+        v.dpi = if name == "scaled" { 144 } else { 96 };
+        v.previews = if name == "scan" {
+            [Some((216, "530 MB".into())), Some((47, "8.4 MB".into()))]
+        } else {
+            [None, None]
+        };
         v.entered = Instant::now() - Duration::from_secs(2);
         v.settings_tab = match name {
             "monitoring" => MonitorTab,
@@ -109,7 +116,11 @@ fn render_previews() {
             _ => GeneralTab,
         };
         unsafe {
-            let (w, h) = (MIN_WIDTH, MIN_HEIGHT);
+            let (w, h) = if name == "compact" {
+                (MIN_WIDTH, MIN_HEIGHT)
+            } else {
+                (px(START_WIDTH, v.dpi), px(START_HEIGHT, v.dpi))
+            };
             let dc = CreateCompatibleDC(null_mut());
             let mut bmi: BITMAPINFO = std::mem::zeroed();
             let header = &mut bmi.bmiHeader;
@@ -123,12 +134,10 @@ fn render_previews() {
             assert!(!bitmap.is_null());
             let old = SelectObject(dc, bitmap);
             let client = rect(0, 0, w, h);
+            if name == "inspection" {
+                v.chart_pointer(client, Some((702, 369)), true);
+            }
             if page == Page::Overview {
-                for i in 0..3 {
-                    v.previous_series[i] = std::iter::once(20.0)
-                        .chain(v.series[i].iter().take(SERIES_LEN - 1).copied())
-                        .collect();
-                }
                 let mut timings = Vec::new();
                 for frame in 0..32 {
                     let start = Instant::now();
@@ -180,6 +189,85 @@ fn render_previews() {
             DeleteObject(bitmap);
             DeleteDC(dc);
             std::fs::write(format!("target/{name}.bmp"), out).unwrap();
+        }
+    }
+}
+
+pub(super) fn sample_history() -> Heartbeat {
+    use crate::state::{GpuSample, Sample};
+    let mut hb = Heartbeat::new();
+    let end = DateTime::parse_from_rfc3339("2026-03-16T13:32:15Z")
+        .unwrap()
+        .to_utc();
+    let cpu = [
+        14, 16, 19, 17, 15, 21, 30, 27, 42, 37, 29, 25, 24, 16, 14, 19, 22, 18, 14, 15, 19, 32, 55,
+        62, 47, 38, 34, 35, 27, 20, 19, 23, 17, 15, 24, 23, 29, 38, 32, 30, 42, 37, 26, 18, 14, 13,
+        16, 27, 31, 25, 19, 22, 35, 49, 43, 33, 30, 24, 22, 20, 24,
+    ];
+    for (i, pct) in cpu.iter().enumerate() {
+        let t = i as f32;
+        let ram = 46.
+            + 3. * (t * 0.25).sin()
+            + 0.75 * (t * 0.81).sin()
+            + if i > 20 && i < 42 { 5. } else { 0. };
+        hb.push_sample(Sample {
+            t: end - chrono::Duration::seconds((60 - i as i64) * 5),
+            cpu_pct: *pct as f32,
+            ram_used_mb: (ram * 163.84) as u64,
+            ram_total_mb: 16384,
+            cpu_temp_c: None,
+            gpu: Some(GpuSample {
+                name: "NVIDIA GeForce RTX 4070".into(),
+                temp_c: Some(52.),
+                power_w: Some(68.),
+                util_pct: Some(12. + 6. * (t * 0.24).sin()),
+                ..Default::default()
+            }),
+            on_battery: None,
+            battery_pct: None,
+            top_cpu: vec![],
+            top_ram: vec![],
+        });
+    }
+    hb
+}
+
+#[test]
+fn overview_actions_fit_and_switch_to_diagnosis_after_a_crash() {
+    for dpi in [84, 96, 120, 144, 192] {
+        let mut view = View::new(96);
+        view.dpi = dpi;
+        let client = rect(0, 0, px(MIN_WIDTH, dpi), px(MIN_HEIGHT, dpi));
+        for crash in [true, false] {
+            view.crash = crash;
+            let mut shown = Vec::<RECT>::new();
+            for (button, pos) in BUTTONS.into_iter().zip(view.buttons(client)) {
+                if button == LastReport {
+                    assert_eq!(pos.is_some(), crash);
+                }
+                if button == HealthLink {
+                    assert_ne!(pos.is_some(), crash);
+                }
+                let Some((area, _, enabled)) = pos else {
+                    continue;
+                };
+                if button == GpuLine {
+                    assert!(!enabled);
+                }
+                assert!(area.left >= 0 && area.right <= client.right);
+                assert!(area.top >= 0 && area.bottom <= client.bottom);
+                for rect in &shown {
+                    assert!(
+                        area.bottom <= rect.top
+                            || area.top >= rect.bottom
+                            || area.right <= rect.left
+                            || area.left >= rect.right,
+                        "{} overlaps another control at {dpi} dpi",
+                        button.label()
+                    );
+                }
+                shown.push(area);
+            }
         }
     }
 }

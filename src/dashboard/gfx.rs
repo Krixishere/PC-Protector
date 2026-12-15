@@ -248,42 +248,109 @@ pub unsafe fn arc_gradient(
     GdipDrawArc(g.0, pen.0, cx - r, cy - r, r * 2.0, r * 2.0, start, sweep);
 }
 
-pub unsafe fn polyline(dc: HDC, points: &[(f32, f32)], color: u32, width: f32) {
-    if points.len() < 2 {
-        return;
-    }
-    let Some(g) = G::new(dc) else { return };
-    let pts: Vec<PointF> = points.iter().map(|&(x, y)| PointF { X: x, Y: y }).collect();
-    if let Some(pen) = Pen::new(color, width) {
-        GdipDrawLines(g.0, pen.0, pts.as_ptr(), pts.len() as i32);
-    }
+/// SVG paths normalized to absolute cubic commands by tools/import-icons.cjs.
+#[derive(Clone, Copy)]
+pub enum PathOp {
+    M(f32, f32),
+    L(f32, f32),
+    C(f32, f32, f32, f32, f32, f32),
+    Z,
+    Rect(f32, f32, f32, f32, f32),
+    Circle(f32, f32, f32),
 }
 
-/// Area chart with an outline and a fill fading toward the bottom.
+pub unsafe fn icon(dc: HDC, x: i32, y: i32, size: i32, color: u32, commands: &[PathOp]) {
+    use PathOp::*;
+    let (Some(g), Some(path), Some(pen)) =
+        (G::new(dc), Path::new(), Pen::new(argb(color, 255), 1.85))
+    else {
+        return;
+    };
+    GdipTranslateWorldTransform(g.0, x as f32, y as f32, MatrixOrderPrepend);
+    let scale = size as f32 / 24.0;
+    GdipScaleWorldTransform(g.0, scale, scale, MatrixOrderPrepend);
+    let (mut current, mut start) = ((0., 0.), (0., 0.));
+    for cmd in commands {
+        match *cmd {
+            M(a, b) => {
+                GdipStartPathFigure(path.0);
+                start = (a, b);
+                current = start;
+            }
+            L(a, b) => {
+                GdipAddPathLine(path.0, current.0, current.1, a, b);
+                current = (a, b);
+            }
+            C(a, b, c, d, e, f) => {
+                GdipAddPathBezier(path.0, current.0, current.1, a, b, c, d, e, f);
+                current = (e, f);
+            }
+            Z => {
+                GdipClosePathFigure(path.0);
+                current = start;
+            }
+            Rect(a, b, w, h, r) => {
+                if let Some(p) = Path::rounded(a, b, w, h, r) {
+                    GdipAddPathPath(path.0, p.0, 0);
+                }
+            }
+            Circle(a, b, r) => {
+                GdipStartPathFigure(path.0);
+                GdipAddPathEllipse(path.0, a - r, b - r, 2. * r, 2. * r);
+            }
+        }
+    }
+    GdipDrawPath(g.0, pen.0, path.0);
+}
+
+/// A monotone Hermite curve passes through every reading without overshooting peaks.
 pub unsafe fn area_chart(dc: HDC, points: &[(f32, f32)], bottom: f32, color: u32, line_width: f32) {
     if points.len() < 2 {
         return;
     }
-    let Some(g) = G::new(dc) else { return };
-    let top = points.iter().map(|p| p.1).fold(f32::MAX, f32::min);
-    if let (Some(path), Some(brush)) = (
-        Path::new(),
-        Brush::linear(0.0, top, 0.0, bottom + 1.0, argb(color, 90), argb(color, 0)),
-    ) {
-        let mut pts: Vec<PointF> = points.iter().map(|&(x, y)| PointF { X: x, Y: y }).collect();
-        pts.push(PointF {
-            X: points[points.len() - 1].0,
-            Y: bottom,
-        });
-        pts.push(PointF {
-            X: points[0].0,
-            Y: bottom,
-        });
-        GdipAddPathPolygon(path.0, pts.as_ptr(), pts.len() as i32);
-        GdipFillPath(g.0, brush.0, path.0);
+    let (Some(g), Some(path)) = (G::new(dc), Path::new()) else {
+        return;
+    };
+    let slope =
+        |i: usize| (points[i + 1].1 - points[i].1) / (points[i + 1].0 - points[i].0).max(0.01);
+    let tangent = |i: usize| {
+        if i == 0 {
+            return slope(0);
+        }
+        if i == points.len() - 1 {
+            return slope(i - 1);
+        }
+        let (a, b) = (slope(i - 1), slope(i));
+        if a * b <= 0. {
+            0.
+        } else {
+            2. * a * b / (a + b)
+        }
+    };
+    for (i, pair) in points.windows(2).enumerate() {
+        let ((x, y), (xx, yy)) = (pair[0], pair[1]);
+        let dx = (xx - x) / 3.;
+        GdipAddPathBezier(
+            path.0,
+            x,
+            y,
+            x + dx,
+            y + dx * tangent(i),
+            xx - dx,
+            yy - dx * tangent(i + 1),
+            xx,
+            yy,
+        );
     }
-    let pts: Vec<PointF> = points.iter().map(|&(x, y)| PointF { X: x, Y: y }).collect();
+    let top = points.iter().map(|p| p.1).fold(f32::MAX, f32::min);
     if let Some(pen) = Pen::new(argb(color, 255), line_width) {
-        GdipDrawLines(g.0, pen.0, pts.as_ptr(), pts.len() as i32);
+        GdipDrawPath(g.0, pen.0, path.0);
+    }
+    if let Some(brush) = Brush::linear(0., top, 0., bottom + 1., argb(color, 62), argb(color, 1)) {
+        let (x, y) = points[points.len() - 1];
+        GdipAddPathLine(path.0, x, y, x, bottom);
+        GdipAddPathLine(path.0, x, bottom, points[0].0, bottom);
+        GdipClosePathFigure(path.0);
+        GdipFillPath(g.0, brush.0, path.0);
     }
 }

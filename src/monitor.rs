@@ -39,6 +39,7 @@ impl RamPressure {
 pub struct Monitor {
     sys: System,
     comps: Components,
+    nvidia: Option<crate::nvml::Nvidia>,
     gpu_available: bool,
     ncpu: f32,
 }
@@ -51,10 +52,12 @@ impl Monitor {
         sys.refresh_processes(ProcessesToUpdate::All, true);
         let ncpu = sys.cpus().len().max(1) as f32;
         let comps = Components::new_with_refreshed_list();
-        let gpu_available = query_gpu().is_some();
+        let nvidia = crate::nvml::Nvidia::open().filter(|n| n.sample().is_some());
+        let gpu_available = nvidia.is_none() && query_gpu().is_some();
         Self {
             sys,
             comps,
+            nvidia,
             gpu_available,
             ncpu,
         }
@@ -102,7 +105,9 @@ impl Monitor {
         list.sort_by(|a, b| b.ram_mb.cmp(&a.ram_mb));
         let top_ram: Vec<ProcInfo> = list.iter().take(5).cloned().collect();
 
-        let gpu = if self.gpu_available {
+        let gpu = if let Some(nvidia) = &self.nvidia {
+            nvidia.sample()
+        } else if self.gpu_available {
             query_gpu()
         } else {
             None
